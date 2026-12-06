@@ -1,0 +1,40 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
+import worker from '../worker/index.mjs';
+import {clean} from '../worker/validation.mjs';
+const state={version:1,title:'台帳',periods:['今'],current:'今',items:[{id:'a',name:'ガーゼ',category:'衣類',have:1,memo:'',notes:{}}],plans:[{id:'p',itemId:'a',need:2,buy:'今',use:'今',notes:{need:'予備'}}]};
+function fixture(){
+ const sqlite=new DatabaseSync(':memory:');sqlite.exec(readFileSync('drizzle/0001_native_accounts.sql','utf8'));
+ const DB={prepare(sql){let args=[];return {bind(...v){args=v;return this},async first(){return sqlite.prepare(sql).get(...args)||null},async all(){return {results:sqlite.prepare(sql).all(...args)}},async run(){let r=sqlite.prepare(sql).run(...args);return {meta:{changes:Number(r.changes)}}}}},async batch(stmts){sqlite.exec('BEGIN');try{let results=[];for(const s of stmts)results.push(await s.run());sqlite.exec('COMMIT');return results}catch(e){sqlite.exec('ROLLBACK');throw e}}};
+ const origin='https://item-planner.example.workers.dev',env={DB,SETUP_KEY:'test-only-setup-key-'.repeat(3)};
+ const call=(path,method='GET',data,cookie='',override=origin)=>worker.fetch(new Request(origin+path,{method,headers:{Origin:override,'CF-Connecting-IP':'192.0.2.1',Cookie:cookie,...(data?{'Content-Type':'application/json'}:{})},...(data?{body:JSON.stringify(data)}:{})}),env);
+ return {call,env};
+}
+const authCookie=r=>r.headers.get('Set-Cookie').split(';')[0];
+test('ledger schema validation',()=>{assert.equal(clean(state).items.length,1);assert.throws(()=>clean({...state,plans:[{...state.plans[0],itemId:'missing'}]}))});
+test('accounts, CSRF, invitations, sessions, recovery and atomic revision',async()=>{
+ const {call,env}=fixture();
+ assert.equal((await call('/api/ledger')).status,401);
+ assert.equal((await call('/api/auth/setup','POST',{email:'admin@example.com',password:'safe-password-123',setup:env.SETUP_KEY},'','https://evil.example')).status,403);
+ let r=await call('/api/auth/setup','POST',{email:'admin@example.com',password:'safe-password-123',setup:env.SETUP_KEY});assert.equal(r.status,201);let admin=authCookie(r);let recovery=(await r.json()).recovery;
+ assert.ok(r.headers.get('Set-Cookie').includes('HttpOnly; Secure; SameSite=Strict'));
+ assert.equal((await call('/api/auth/setup','POST',{email:'other@example.com',password:'safe-password-123',setup:env.SETUP_KEY})).status,409);
+ assert.equal((await call('/api/ledger','PUT',{revision:0,state},admin)).status,200);
+ assert.equal((await call('/api/ledger','PUT',{revision:0,state},admin)).status,409);
+ r=await call('/api/invite','POST',{email:'family@example.com'},admin);assert.equal(r.status,200);let invite=(await r.json()).link.split('#invite=')[1];
+ assert.equal((await call('/api/auth/register','POST',{email:'wrong@example.com',password:'safe-password-123',invite})).status,403);
+ r=await call('/api/auth/register','POST',{email:'family@example.com',password:'safe-password-123',invite});assert.equal(r.status,201);let member=authCookie(r);
+ assert.equal((await call('/api/invite','POST',{email:'other@example.com'},member)).status,403);
+ assert.equal((await call('/api/ledger','GET',undefined,member)).status,200);
+ let writes=await Promise.all([call('/api/ledger','PUT',{revision:1,state},admin),call('/api/ledger','PUT',{revision:1,state},member)]);assert.deepEqual(writes.map(x=>x.status).sort(),[200,409]);
+ let members=(await (await call('/api/members','GET',undefined,admin)).json()).members;let id=members.find(x=>x.email==='family@example.com').id;
+ assert.equal((await call('/api/members/remove','POST',{id},admin)).status,200);
+ assert.equal((await call('/api/ledger','GET',undefined,member)).status,401);
+ assert.equal((await call('/api/auth/login','POST',{email:'admin@example.com',password:'bad-password-123'})).status,401);
+ r=await call('/api/auth/recover','POST',{email:'admin@example.com',password:'new-password-123',recovery});assert.equal(r.status,200);assert.notEqual((await r.json()).recovery,recovery);
+ assert.equal((await call('/api/ledger','GET',undefined,admin)).status,401);let fresh=authCookie(r);
+ assert.equal((await call('/api/auth/logout','POST',undefined,fresh)).status,200);
+ assert.equal((await call('/api/ledger','GET',undefined,fresh)).status,401);
+});
