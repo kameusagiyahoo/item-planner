@@ -18,6 +18,7 @@
       "migrations_dir": "drizzle"
     }
   ],
+  "triggers": { "crons": ["0 18 * * *"] },
   "observability": {
     "enabled": true
   }

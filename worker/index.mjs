@@ -1,5 +1,6 @@
 import {clean} from './validation.mjs';
 import {plannerRoute,mcpRoute} from './planner-api.mjs';
+import {dailyBackup,operationsRoute} from './operations.mjs';
 const enc=new TextEncoder(), COOKIE='__Host-item_planner_session', DAY=86400000, MAX=500000;
 const token=()=>Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,'0')).join('');
 const hash=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(s))),x=>x.toString(16).padStart(2,'0')).join('');
@@ -55,7 +56,7 @@ async function account(db,req,env,path){
  }catch{return fail('初期設定済み、登録済みメール、または招待が無効です',409)}
  return reply({ok:true,recovery},201,{'Set-Cookie':await session(db,id)})
 }
-export default {async fetch(req,env){
+export default {async scheduled(event,env,ctx){ctx.waitUntil(dailyBackup(env,event.scheduledTime))},async fetch(req,env){
  const u=new URL(req.url),path=u.pathname;
  if(path==='/mcp'){if(!env.DB)return fail('Database not configured',503);try{return await mcpRoute(req,env.DB,body)}catch{return fail('Agent request failed',500)}}
  if(!path.startsWith('/api/')){let res=await env.ASSETS.fetch(req);let h=new Headers(res.headers);h.set('Referrer-Policy','no-referrer');h.set('X-Content-Type-Options','nosniff');h.set('X-Frame-Options','SAMEORIGIN');return new Response(res.body,{status:res.status,headers:h})}
@@ -63,7 +64,7 @@ export default {async fetch(req,env){
  if(path==='/api/health'&&req.method==='GET'){
   
   if(!env.DB)return reply({ok:false,database:'binding_missing'},503);
-  const required=['households','users','household_members','bootstrap','auth_sessions','invitations','household_ledgers','auth_limits','admin_bootstrap_invites','planner_ledgers','planner_versions','planner_items','planner_plans','planner_agent_tokens'];
+  const required=['households','users','household_members','bootstrap','auth_sessions','invitations','household_ledgers','auth_limits','admin_bootstrap_invites','planner_ledgers','planner_versions','planner_items','planner_plans','planner_agent_tokens','planner_daily_backups','planner_movements'];
   try{
    await env.DB.prepare('SELECT 1 AS ok').first();
    const rows=await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table'").all();
@@ -79,6 +80,7 @@ export default {async fetch(req,env){
  try{
  if(path.startsWith('/api/auth/'))return await account(db,req,env,path);
  const me=await context(db,req);if(!me)return fail('ログインしてください',401);
+ const operation=await operationsRoute(req,env,me,body);if(operation)return operation;
  const planned=await plannerRoute(req,db,me,body);if(planned)return planned;
  if(path==='/api/members'&&req.method==='GET'){let r=await db.prepare('SELECT u.id,u.email,m.role FROM household_members m JOIN users u ON u.id=m.user_id WHERE m.household_id=? ORDER BY m.role,u.email').bind(me.householdId).all();return reply({members:r.results})}
  if(path==='/api/invite'&&req.method==='POST'){if(me.role!=='admin')return fail('管理者のみ招待できます',403);let x=await body(req,16384),email=emailOf(x.email);if(!validEmail(email))return fail('メールアドレスが不正です');if(await db.prepare('SELECT u.id FROM users u JOIN household_members m ON m.user_id=u.id WHERE u.email=?').bind(email).first())return fail('既に共有へ参加しています',409);let t=token(),now=Date.now();await db.batch([db.prepare('DELETE FROM invitations WHERE household_id=? AND email=? AND consumed_at IS NULL').bind(me.householdId,email),db.prepare('INSERT INTO invitations(token_hash,household_id,email,expires_at) VALUES(?,?,?,?)').bind(await hash(t),me.householdId,email,now+7*DAY)]);return reply({link:u.origin+'/#invite='+t,expiresAt:now+7*DAY})}

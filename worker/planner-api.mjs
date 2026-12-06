@@ -1,5 +1,5 @@
 import {clean} from './validation.mjs';
-import {mergeLedger,assess,activePeriods,applyDelta} from './model.mjs';
+import {mergeLedger,assess,activePeriods,applyDelta,copyLedger} from './model.mjs';
 const encoder=new TextEncoder(),MAX=500000;
 const resp=(x,status=200)=>new Response(JSON.stringify(x),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 const err=(error,status=400,extra={})=>resp({error,...extra},status);
@@ -7,7 +7,7 @@ const token=()=>Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toStr
 const hash=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',encoder.encode(s))),x=>x.toString(16).padStart(2,'0')).join('');
 const idOK=x=>typeof x==='string'&&/^[a-zA-Z0-9_-]{1,80}$/.test(x);
 const get=async(db,h,id)=>{let r=await db.prepare('SELECT revision,payload,updated_at FROM planner_ledgers WHERE household_id=? AND ledger_id=?').bind(h,id).first();return r?{revision:r.revision,state:r.payload?clean(JSON.parse(r.payload),true):null,updatedAt:r.updated_at}:id==='main'?{revision:0,state:null,updatedAt:null}:null};
-const list=async(db,h)=>{let r=await db.prepare("SELECT ledger_id AS id,revision,updated_at AS updatedAt,COALESCE(json_extract(payload,'$.title'),'新しい台帳') AS title FROM planner_ledgers WHERE household_id=? ORDER BY CASE WHEN ledger_id='main' THEN 0 ELSE 1 END,updated_at DESC").bind(h).all();return r.results.some(x=>x.id==='main')?r.results:[{id:'main',title:'既存台帳',revision:0,updatedAt:null},...r.results]};
+const list=async(db,h)=>{let r=await db.prepare("SELECT ledger_id AS id,revision,updated_at AS updatedAt,COALESCE(json_extract(payload,'$.title'),'新しい台帳') AS title,COALESCE(json_extract(payload,'$.archived'),0) AS archived FROM planner_ledgers WHERE household_id=? ORDER BY CASE WHEN ledger_id='main' THEN 0 ELSE 1 END,updated_at DESC").bind(h).all();return r.results.some(x=>x.id==='main')?r.results:[{id:'main',title:'既存台帳',revision:0,updatedAt:null},...r.results]};
 const project=(s,id)=>({ledgerId:id,title:s.title,currentPeriods:activePeriods(s),updatedAt:s.updated,rows:s.plans.map(p=>{let i=s.items.find(x=>x.id===p.itemId);return {planId:p.id,itemId:i.id,カテゴリー:i.category,品名:i.name,必要数:p.need,所持数:i.have,購入時期:p.buy,使用時期:p.use,備考:i.memo,種類:i.kind||'reusable',結果:assess(s,p,i).text,補足:{...i.notes,...p.notes}}})});
 export async function plannerRoute(req,db,me,body){
  const url=new URL(req.url),path=url.pathname,h=me.householdId,id=url.searchParams.get('id')||'main';
@@ -17,7 +17,8 @@ export async function plannerRoute(req,db,me,body){
   let x=await body(req,16384),title=typeof x.title==='string'?x.title.trim().slice(0,100):'';
   if(!title)return err('台帳名を入力してください');
   if((await list(db,h)).length>=30)return err('台帳は30件まで作成できます');
-  let s=clean({version:1,title,periods:[],current:'',items:[],plans:[]}),newId=crypto.randomUUID();
+  let source=null;if(x.sourceId!==undefined){if(!idOK(x.sourceId))return err('コピー元が不正です');source=(await get(db,h,x.sourceId))?.state;if(!source)return err('コピー元が見つかりません',404)}
+  let s=clean(source?copyLedger(source,title,x.template===true):{version:1,title,periods:[],current:'',items:[],plans:[]}),newId=crypto.randomUUID();
   await db.prepare('INSERT INTO planner_ledgers(household_id,ledger_id,revision,payload,updated_at,updated_by) VALUES(?,?,1,?,?,?)').bind(h,newId,JSON.stringify(s),s.updated,me.userId).run();
   return resp({id:newId,revision:1,state:s,updatedAt:s.updated},201)
  }
@@ -42,6 +43,7 @@ export async function plannerRoute(req,db,me,body){
     try{next=clean(m.state)}catch{return err('変更を安全に統合できません',409)}
     merged=true
    }
+   if(current.state){const old=new Map(current.state.items.map(i=>[i.id,i]));for(const i of next.items){const prev=old.get(i.id);if(prev&&i.have!==prev.have){if(x.strict===true||i.movement?.id===prev.movement?.id||!i.movement)i.movement={id:crypto.randomUUID(),reason:'adjust',note:x.strict===true?'台帳の置換・復元':''}}else if(prev)i.movement=prev.movement;else i.movement=null}}
    let payload=JSON.stringify(next);if(encoder.encode(payload).length>MAX)return err('台帳が大きすぎます',413);
    let r=current.revision===0?await db.prepare('INSERT INTO planner_ledgers(household_id,ledger_id,revision,payload,updated_at,updated_by) VALUES(?,?,1,?,?,?) ON CONFLICT(household_id,ledger_id) DO NOTHING RETURNING revision').bind(h,id,payload,next.updated,me.userId).first():await db.prepare('UPDATE planner_ledgers SET revision=revision+1,payload=?,updated_at=?,updated_by=? WHERE household_id=? AND ledger_id=? AND revision=? RETURNING revision').bind(payload,next.updated,me.userId,h,id,current.revision).first();
    if(r?.revision===current.revision+1)return resp({revision:current.revision+1,state:next,updatedAt:next.updated,merged})

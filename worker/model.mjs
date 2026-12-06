@@ -25,14 +25,14 @@ export function mergeLedger(base,local,remote){
  function merge(b,l,r,path){
   if(eq(l,r)||eq(b,r))return l;if(eq(b,l))return r;
   if(obj(b)&&obj(l)&&obj(r)){let out={};for(const k of new Set([...Object.keys(b),...Object.keys(l),...Object.keys(r)])){const x=merge(b[k],l[k],r[k],path+'.'+k);if(x!==undefined)Object.defineProperty(out,k,{value:x,enumerable:true,writable:true,configurable:true})}return out}
-  if(['.items','.plans'].includes(path)&&[b,l,r].every(Array.isArray)){const m=a=>new Map(a.map(x=>[x.id,x]));let bm=m(b),lm=m(l),rm=m(r);return [...new Set([...rm.keys(),...lm.keys(),...bm.keys()])].map(id=>merge(bm.get(id),lm.get(id),rm.get(id),path+'.'+id)).filter(x=>x!==undefined)}
+  if(['.items','.plans','.groups'].includes(path)&&[b,l,r].every(Array.isArray)){const m=a=>new Map(a.map(x=>[x.id,x]));let bm=m(b),lm=m(l),rm=m(r);return [...new Set([...rm.keys(),...lm.keys(),...bm.keys()])].map(id=>merge(bm.get(id),lm.get(id),rm.get(id),path+'.'+id)).filter(x=>x!==undefined)}
   conflicts.push(path);return l;
  }
  const strip=x=>{let y={...x};delete y.updated;return y};
  return {state:{...merge(strip(base),strip(local),strip(remote),''),updated:remote.updated},conflicts};
 }
 
-const META_KEYS=['title','periods','current','baseDate','periodMode','periodRanges'];
+const META_KEYS=['title','periods','current','baseDate','periodMode','periodRanges','groups','archived'];
 export function deltaLedger(base,local){
  const eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
  const meta=Object.fromEntries(META_KEYS.filter(k=>!eq(base[k],local[k])).map(k=>[k,local[k]])),out={meta};
@@ -50,4 +50,45 @@ export function applyDelta(base,delta){
   out[k]=[...m.values()]
  }
  return out
+}
+
+export const MOVEMENT_REASONS=['purchase','use','discard','adjust','inventory','gift'];
+export function normalizeMovement(x){
+ if(!x||typeof x.id!=='string'||!x.id||x.id.length>100||!MOVEMENT_REASONS.includes(x.reason))return null;
+ return {id:x.id,reason:x.reason,note:typeof x.note==='string'?x.note.slice(0,500):''};
+}
+export function normalizeGroups(s,plans){
+ const valid=new Set(plans.map(p=>p.id)),ids=new Set(),groups=[];
+ if(s.groups!==undefined&&!Array.isArray(s.groups))throw Error('目的グループ形式が不正です');
+ if((s.groups||[]).length>100)throw Error('目的グループは100件までです');
+ for(const g of s.groups||[]){
+  if(!g||typeof g.id!=='string'||!g.id||g.id.length>100||ids.has(g.id)||typeof g.name!=='string'||!g.name.trim()||g.name.length>100||!Array.isArray(g.planIds)||!Array.isArray(g.requires))throw Error('目的グループが不正です');
+  if(g.planIds.some(x=>typeof x!=='string')||g.requires.some(x=>typeof x!=='string'))throw Error('グループ参照が不正です');
+  ids.add(g.id);groups.push({id:g.id,name:g.name.trim(),planIds:[...new Set(g.planIds.filter(x=>valid.has(x)))],requires:[...new Set(g.requires)],note:typeof g.note==='string'?g.note.slice(0,500):''});
+ }
+ const map=new Map(groups.map(g=>[g.id,g]));
+ for(const g of groups)g.requires=g.requires.filter(x=>map.has(x));
+ const visiting=new Set(),done=new Set();
+ function visit(id){if(visiting.has(id))throw Error('目的グループの依存関係が循環しています');if(done.has(id))return;visiting.add(id);for(const x of map.get(id).requires)visit(x);visiting.delete(id);done.add(id)}
+ for(const g of groups)visit(g.id);
+ return groups
+}
+export function goalStatus(s,id){
+ const map=new Map((s.groups||[]).map(g=>[g.id,g])),plans=new Map(s.plans.map(p=>[p.id,p])),items=new Map(s.items.map(i=>[i.id,i])),seen=new Set(),all=new Set();
+ function collect(g){if(!g||seen.has(g.id))return;seen.add(g.id);for(const p of g.planIds)all.add(p);for(const d of g.requires)collect(map.get(d))}
+ collect(map.get(id));let done=0,unknown=0,short=0;
+ for(const k of all){let p=plans.get(k),i=p&&items.get(p.itemId);if(!i)continue;let d=assess(s,p,i).delta;if(d===null)unknown++;else if(d>0)short++;else done++}
+ return {total:done+unknown+short,done,unknown,short,planIds:[...all]};
+}
+export function reminders(s,day){
+ const items=new Map(s.items.map(i=>[i.id,i])),out=[];
+ for(const p of s.plans){let i=items.get(p.itemId);if(!i)continue;let a=assess(s,p,i),buy=periodState(s,p.buy,day),use=periodState(s,p.use,day);
+  if(a.delta!==null&&a.delta<=0)continue;
+  let level=['past','current'].includes(use)?'use':buy==='past'?'overdue':buy==='current'?'due':a.delta===null?'unknown':null;
+  if(level)out.push({planId:p.id,name:i.name,category:i.category,level,delta:a.delta,buy:p.buy,use:p.use});
+ }
+ const priority={use:0,overdue:1,due:2,unknown:3};return out.sort((a,b)=>priority[a.level]-priority[b.level]||a.name.localeCompare(b.name,'ja'))
+}
+export function copyLedger(s,title,template=false){
+ return {...s,title,archived:false,items:s.items.map(i=>{let x={...i,movement:null};if(template){x.have=null;x.notes={...x.notes};delete x.notes.have}return x}),current:template?'':s.current,baseDate:template?'':s.baseDate,periodMode:template?'manual':s.periodMode,updated:new Date().toISOString()}
 }
