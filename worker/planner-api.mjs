@@ -1,5 +1,5 @@
 import {clean} from './validation.mjs';
-import {mergeLedger,assess,activePeriods} from './model.mjs';
+import {mergeLedger,assess,activePeriods,applyDelta} from './model.mjs';
 const encoder=new TextEncoder(),MAX=500000;
 const resp=(x,status=200)=>new Response(JSON.stringify(x),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 const err=(error,status=400,extra={})=>resp({error,...extra},status);
@@ -22,8 +22,14 @@ export async function plannerRoute(req,db,me,body){
   return resp({id:newId,revision:1,state:s,updatedAt:s.updated},201)
  }
  if(path==='/api/ledger'&&req.method==='GET'){let x=await get(db,h,id);return x?resp(x):err('台帳が見つかりません',404)}
- if(path==='/api/ledger'&&req.method==='PUT'){
-  let x=await body(req),s;if(!Number.isSafeInteger(x.revision)||x.revision<0)return err('Invalid revision');try{s=clean(x.state)}catch(e){return err(e.message)}
+ if(path==='/api/ledger'&&['PUT','PATCH'].includes(req.method)){
+  let x=await body(req),s;if(!Number.isSafeInteger(x.revision)||x.revision<0)return err('Invalid revision');
+  if(req.method==='PATCH'){
+   if(x.revision<1||x.strict===true)return err('差分更新の版が不正です');
+   let v=await db.prepare('SELECT payload FROM planner_versions WHERE household_id=? AND ledger_id=? AND revision=?').bind(h,id,x.revision).first();
+   if(!v)return err('古い版のため自動統合できません。JSONを退避してください',409);
+   try{s=clean(applyDelta(clean(JSON.parse(v.payload),true),x.delta))}catch(e){return err(e.message)}
+  }else try{s=clean(x.state)}catch(e){return err(e.message)}
   for(let retry=0;retry<3;retry++){
    let current=await get(db,h,id);if(!current)return err('台帳が見つかりません',404);
    let next=s,merged=false;

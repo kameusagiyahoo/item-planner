@@ -4,6 +4,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import worker from '../worker/index.mjs';
 import {clean} from '../worker/validation.mjs';
+import {deltaLedger} from '../worker/model.mjs';
 const state={version:1,title:'台帳',periods:['今'],current:'今',items:[{id:'a',name:'ガーゼ',category:'衣類',have:1,memo:'',notes:{}}],plans:[{id:'p',itemId:'a',need:2,buy:'今',use:'今',notes:{need:'予備'}}]};
 function fixture(){
  const sqlite=new DatabaseSync(':memory:');sqlite.exec(readFileSync('drizzle/0001_native_accounts.sql','utf8'));sqlite.exec(readFileSync('drizzle/0002_admin_invitation.sql','utf8'));sqlite.exec(readFileSync('drizzle/0003_ledger_v2.sql','utf8'));
@@ -34,7 +35,7 @@ test('accounts, CSRF, invitations, sessions, recovery and atomic revision',async
  assert.equal((await call('/api/invite','POST',{email:'other@example.com'},member)).status,403);
  assert.equal((await call('/api/ledger','GET',undefined,member)).status,200);
  let a={...state,items:[{...state.items[0],have:3}]}, b={...state,plans:[{...state.plans[0],need:4}]};
- let writes=await Promise.all([call('/api/ledger','PUT',{revision:1,state:a},admin),call('/api/ledger','PUT',{revision:1,state:b},member)]);assert.deepEqual(writes.map(x=>x.status).sort(),[200,200]);
+ let writes=await Promise.all([call('/api/ledger','PATCH',{revision:1,delta:deltaLedger(clean(state),clean(a))},admin),call('/api/ledger','PATCH',{revision:1,delta:deltaLedger(clean(state),clean(b))},member)]);assert.deepEqual(writes.map(x=>x.status).sort(),[200,200]);
  let merged=await (await call('/api/ledger','GET',undefined,admin)).json();assert.equal(merged.state.items[0].have,3);assert.equal(merged.state.plans[0].need,4);assert.equal(merged.revision,3);
  let conflict=await call('/api/ledger','PUT',{revision:1,state:{...state,items:[{...state.items[0],have:7}]}},member);assert.equal(conflict.status,409);
  assert.equal((await call('/api/ledger','PUT',{revision:1,state:a,strict:true},admin)).status,409);

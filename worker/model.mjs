@@ -31,3 +31,23 @@ export function mergeLedger(base,local,remote){
  const strip=x=>{let y={...x};delete y.updated;return y};
  return {state:{...merge(strip(base),strip(local),strip(remote),''),updated:remote.updated},conflicts};
 }
+
+const META_KEYS=['title','periods','current','baseDate','periodMode','periodRanges'];
+export function deltaLedger(base,local){
+ const eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+ const meta=Object.fromEntries(META_KEYS.filter(k=>!eq(base[k],local[k])).map(k=>[k,local[k]])),out={meta};
+ for(const k of ['items','plans']){let b=new Map(base[k].map(x=>[x.id,x])),l=new Map(local[k].map(x=>[x.id,x]));out[k]={upsert:local[k].filter(x=>!eq(b.get(x.id),x)),remove:base[k].filter(x=>!l.has(x.id)).map(x=>x.id)}}
+ return out;
+}
+export function applyDelta(base,delta){
+ if(!delta||typeof delta!=='object'||Array.isArray(delta)||Object.keys(delta).some(k=>!['meta','items','plans'].includes(k))||!delta.meta||typeof delta.meta!=='object'||Array.isArray(delta.meta)||Object.keys(delta.meta).some(k=>!META_KEYS.includes(k)))throw Error('差分形式が不正です');
+ let out={...base};for(const k of META_KEYS)if(Object.hasOwn(delta.meta,k))out[k]=delta.meta[k];
+ for(const k of ['items','plans']){
+  let d=delta[k];if(!d||!Array.isArray(d.upsert)||!Array.isArray(d.remove)||Object.keys(d).some(x=>!['upsert','remove'].includes(x)))throw Error('差分形式が不正です');
+  let m=new Map(base[k].map(x=>[x.id,x])),seen=new Set();
+  for(const id of d.remove){if(typeof id!=='string'||!m.has(id)||seen.has(id))throw Error('削除対象が不正です');seen.add(id);m.delete(id)}
+  for(const row of d.upsert){if(!row||typeof row.id!=='string'||seen.has(row.id))throw Error('更新対象が不正です');seen.add(row.id);m.set(row.id,row)}
+  out[k]=[...m.values()]
+ }
+ return out
+}
