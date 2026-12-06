@@ -9,14 +9,14 @@ export function periodState(s,p,day){
  let curr=s.periods.indexOf(s.current),i=s.periods.indexOf(p);return curr<0||i<0?'unknown':i<curr?'past':i===curr?'current':'future';
 }
 export function activePeriods(s,day){return s.periods.filter(p=>periodState(s,p,day)==='current')}
-export function assess(s,p,i){
+export function assess(s,p,i,day){
  let required=p.need,have=i.have;
  if(i.kind==='consumable'){
   const order=s.periods.indexOf(p.use);
-  if(order>=0&&periodState(s,p.use)!=='past'){const relevant=s.plans.filter(q=>q.itemId===i.id&&s.periods.indexOf(q.use)>=0&&s.periods.indexOf(q.use)<=order&&periodState(s,q.use)!=='past');required=relevant.some(q=>q.need==null)?null:relevant.reduce((a,q)=>a+q.need,0)}
+  if(order>=0&&periodState(s,p.use,day)!=='past'){const relevant=s.plans.filter(q=>q.itemId===i.id&&s.periods.indexOf(q.use)>=0&&s.periods.indexOf(q.use)<=order&&periodState(s,q.use,day)!=='past');required=relevant.some(q=>q.need==null)?null:relevant.reduce((a,q)=>a+q.need,0)}
  }
  if(required==null||have==null){const timing=required==null&&have==null?'必要数・所持数未確認':required==null?'必要数未確認':'所持数未確認';return {q:'要確認',timing,tone:'future',text:'要確認 / '+timing,delta:null,required}}
- const delta=required-have,q=delta>0?'不足'+delta:delta<0?'余剰'+(-delta):'充足',u=periodState(s,p.use),b=periodState(s,p.buy),timing=delta<=0?'充足済':['past','current'].includes(u)?'使用時期到達':b==='past'?'予定超過':b==='current'?'購入予定期':b==='future'?'将来購入':'時期未設定';
+ const delta=required-have,q=delta>0?'不足'+delta:delta<0?'余剰'+(-delta):'充足',u=periodState(s,p.use,day),b=periodState(s,p.buy,day),timing=delta<=0?'充足済':['past','current'].includes(u)?'使用時期到達':b==='past'?'予定超過':b==='current'?'購入予定期':b==='future'?'将来購入':'時期未設定';
  return {q,timing,tone:delta<=0?'ok':['予定超過','使用時期到達'].includes(timing)?'late':timing==='購入予定期'?'warn':'future',text:q+' / '+timing,delta,required};
 }
 export function mergeLedger(base,local,remote){
@@ -82,7 +82,7 @@ export function goalStatus(s,id){
 }
 export function reminders(s,day){
  const items=new Map(s.items.map(i=>[i.id,i])),out=[];
- for(const p of s.plans){let i=items.get(p.itemId);if(!i)continue;let a=assess(s,p,i),buy=periodState(s,p.buy,day),use=periodState(s,p.use,day);
+ for(const p of s.plans){let i=items.get(p.itemId);if(!i)continue;let a=assess(s,p,i,day),buy=periodState(s,p.buy,day),use=periodState(s,p.use,day);
   if(a.delta!==null&&a.delta<=0)continue;
   let level=['past','current'].includes(use)?'use':buy==='past'?'overdue':buy==='current'?'due':a.delta===null?'unknown':null;
   if(level)out.push({planId:p.id,name:i.name,category:i.category,level,delta:a.delta,buy:p.buy,use:p.use});

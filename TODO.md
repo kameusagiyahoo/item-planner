@@ -8,3 +8,6 @@
 - [ ] After verifying native production, disable legacy Pages and deployment workflow and change GitHub repository to Private (requires GitHub admin UI).
 - [ ] Full row-level authoritative SQL CRUD instead of snapshot-authoritative plus SQL projections (record delta PATCH implemented), independent scheduled off-site backup, richer conflict resolution, multiple households, security review.
 - [ ] PWA install and icon behavior on actual iPhone; no service worker/offline app launch implemented. Offline already-open edits persist as scoped drafts.
+
+- [x] V3: sequential review, groups with acyclic prerequisites, stock movement history, archive/copy/template, in-app reminders, daily D1 backups and optional R2 writer.
+- [ ] Provision a private R2 bucket and BACKUPS binding if independent backup is desired; set lifecycle retention separately. Confirm scheduled execution and restore in production. External notification channels remain unimplemented.
