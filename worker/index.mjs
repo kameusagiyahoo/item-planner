@@ -62,7 +62,7 @@ export default {async scheduled(event,env,ctx){ctx.waitUntil(dailyBackup(env,eve
  if(path==='/api/health'&&req.method==='GET'){
   
   if(!env.DB)return reply({ok:false,database:'binding_missing'},503);
-  const required=['households','users','household_members','bootstrap','auth_sessions','invitations','auth_limits','admin_bootstrap_invites','planner_ledgers','planner_versions','planner_items','planner_plans','planner_agent_tokens','planner_daily_backups','planner_movements'];
+  const required=['households','users','household_members','bootstrap','auth_sessions','invitations','auth_limits','admin_bootstrap_invites','planner_ledgers','planner_versions','planner_items','planner_plans','planner_agent_tokens','planner_daily_backups','planner_movements','planner_ledger_meta','planner_period_rows','planner_item_rows','planner_plan_rows','planner_goal_rows','planner_goal_plan_rows','planner_goal_dependency_rows'];
   try{
    await env.DB.prepare('SELECT 1 AS ok').first();
    const rows=await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table'").all();
@@ -70,7 +70,7 @@ export default {async scheduled(event,env,ctx){ctx.waitUntil(dailyBackup(env,eve
    if(missingTables.length)return reply({ok:false,database:'migration_required',missingTables},503);
    const initialized=!!(await env.DB.prepare('SELECT id FROM bootstrap WHERE id=1').first());
    const adminInvitationReady=!initialized&&!!(await env.DB.prepare('SELECT id FROM admin_bootstrap_invites WHERE id=1 AND expires_at>?').bind(Date.now()).first());
-   return reply({ok:true,database:'ready',initialized,adminInvitationReady,schemaVersion:4,appVersion:'3.1.0'});
+   return reply({ok:true,database:'ready',initialized,adminInvitationReady,schemaVersion:5,appVersion:'4.0.0'});
   }catch(e){console.error('D1 readiness check failed',String(e?.message||e).slice(0,300));return reply({ok:false,database:'query_failed'},503)}
  }
  if(!env.DB)return fail('Database not configured',503);

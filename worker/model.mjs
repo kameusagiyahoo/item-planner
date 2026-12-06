@@ -32,7 +32,7 @@ export function mergeLedger(base,local,remote){
  return {state:{...merge(strip(base),strip(local),strip(remote),''),updated:remote.updated},conflicts};
 }
 
-const META_KEYS=['title','periods','current','baseDate','periodMode','periodRanges','groups','archived'];
+const META_KEYS=['title','periods','current','baseDate','periodMode','periodRanges','groups','archived','budgetEnabled','budget'];
 export function deltaLedger(base,local){
  const eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
  const meta=Object.fromEntries(META_KEYS.filter(k=>!eq(base[k],local[k])).map(k=>[k,local[k]])),out={meta};
@@ -91,4 +91,27 @@ export function reminders(s,day){
 }
 export function copyLedger(s,title,template=false){
  return {...s,title,archived:false,items:s.items.map(i=>{let x={...i,movement:null};if(template){x.have=null;x.notes={...x.notes};delete x.notes.have}return x}),current:template?'':s.current,baseDate:template?'':s.baseDate,periodMode:template?'manual':s.periodMode,updated:new Date().toISOString()}
+}
+
+export function money(v){return v===null||v===undefined?null:Number.isSafeInteger(v)&&v>=0&&v<=1000000000?v:null}
+export function costForecast(s,planIds=null,day){
+ const allowed=planIds?new Set(planIds):null,items=new Map(s.items.map(i=>[i.id,i])),by=new Map();
+ const order=p=>{let k=s.periods.indexOf(p.buy);return k<0?Number.MAX_SAFE_INTEGER:k};
+ const plans=s.plans.filter(p=>!allowed||allowed.has(p.id)).filter(p=>periodState(s,p.use,day)!=='past').slice().sort((a,b)=>order(a)-order(b));
+ for(const p of plans){let i=items.get(p.itemId);if(!i)continue;let list=by.get(i.id)||[];list.push(p);by.set(i.id,list)}
+ const rows=[];
+ for(const [id,pp] of by){
+  const i=items.get(id);let reserved=0,uncertain=i.have===null;
+  for(const p of pp){
+   if(p.need===null)uncertain=true;
+   let target=p.need===null?reserved:i.kind==='consumable'?reserved+p.need:Math.max(reserved,p.need);
+   let quantity=uncertain?null:Math.max(0,target-i.have)-Math.max(0,reserved-i.have);reserved=target;
+   if(quantity===0)continue;
+   let amount=quantity===null||i.unitPrice==null?null:quantity*i.unitPrice;
+   if(amount!==null&&!Number.isSafeInteger(amount))amount=null;
+   rows.push({planId:p.id,itemId:id,name:i.name,category:i.category,buy:p.buy,quantity,unitPrice:i.unitPrice??null,amount});
+  }
+ }
+ const total=rows.reduce((a,r)=>a+(r.amount??0),0);
+ return {rows,total:Number.isSafeInteger(total)?total:null,unknown:rows.filter(r=>r.amount===null).length};
 }

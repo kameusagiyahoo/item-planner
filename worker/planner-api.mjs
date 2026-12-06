@@ -6,8 +6,8 @@ const err=(error,status=400,extra={})=>resp({error,...extra},status);
 const token=()=>Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,'0')).join('');
 const hash=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',encoder.encode(s))),x=>x.toString(16).padStart(2,'0')).join('');
 const idOK=x=>typeof x==='string'&&/^[a-zA-Z0-9_-]{1,80}$/.test(x);
-const get=async(db,h,id)=>{let r=await db.prepare('SELECT revision,payload,updated_at FROM planner_ledgers WHERE household_id=? AND ledger_id=?').bind(h,id).first();return r?{revision:r.revision,state:r.payload?clean(JSON.parse(r.payload),true):null,updatedAt:r.updated_at}:id==='main'?{revision:0,state:null,updatedAt:null}:null};
-const list=async(db,h)=>{let r=await db.prepare("SELECT ledger_id AS id,revision,updated_at AS updatedAt,COALESCE(json_extract(payload,'$.title'),'新しい台帳') AS title,COALESCE(json_extract(payload,'$.archived'),0) AS archived FROM planner_ledgers WHERE household_id=? ORDER BY CASE WHEN ledger_id='main' THEN 0 ELSE 1 END,updated_at DESC").bind(h).all();return r.results.some(x=>x.id==='main')?r.results:[{id:'main',title:'既存台帳',revision:0,updatedAt:null},...r.results]};
+const get=async(db,h,id)=>{let r=await db.prepare('SELECT revision,payload,updated_at FROM planner_current_state WHERE household_id=? AND ledger_id=?').bind(h,id).first();return r?{revision:r.revision,state:r.payload?clean(JSON.parse(r.payload),true):null,updatedAt:r.updated_at}:id==='main'?{revision:0,state:null,updatedAt:null}:null};
+const list=async(db,h)=>{let r=await db.prepare("SELECT ledger_id AS id,revision,updated_at AS updatedAt,COALESCE(json_extract(payload,'$.title'),'新しい台帳') AS title,COALESCE(json_extract(payload,'$.archived'),0) AS archived FROM planner_current_state WHERE household_id=? ORDER BY CASE WHEN ledger_id='main' THEN 0 ELSE 1 END,updated_at DESC").bind(h).all();return r.results.some(x=>x.id==='main')?r.results:[{id:'main',title:'既存台帳',revision:0,updatedAt:null},...r.results]};
 const project=(s,id)=>({ledgerId:id,title:s.title,currentPeriods:activePeriods(s),updatedAt:s.updated,rows:s.plans.map(p=>{let i=s.items.find(x=>x.id===p.itemId);return {planId:p.id,itemId:i.id,カテゴリー:i.category,品名:i.name,必要数:p.need,所持数:i.have,購入時期:p.buy,使用時期:p.use,備考:i.memo,種類:i.kind||'reusable',結果:assess(s,p,i).text,補足:{...i.notes,...p.notes}}})});
 export async function plannerRoute(req,db,me,body){
  const url=new URL(req.url),path=url.pathname,h=me.householdId,id=url.searchParams.get('id')||'main';
@@ -29,7 +29,7 @@ export async function plannerRoute(req,db,me,body){
    if(x.revision<1||x.strict===true)return err('差分更新の版が不正です');
    let v=await db.prepare('SELECT payload FROM planner_versions WHERE household_id=? AND ledger_id=? AND revision=?').bind(h,id,x.revision).first();
    if(!v)return err('古い版のため自動統合できません。JSONを退避してください',409);
-   try{s=clean(applyDelta(clean(JSON.parse(v.payload),true),x.delta))}catch(e){return err(e.message)}
+   try{let base=clean(JSON.parse(v.payload),true);const prices=new Map(base.items.map(i=>[i.id,i.unitPrice]));if(Array.isArray(x.delta?.items?.upsert))for(const i of x.delta.items.upsert)if(i&&typeof i==='object'&&!Object.hasOwn(i,'unitPrice'))i.unitPrice=prices.get(i.id)??null;s=clean(applyDelta(base,x.delta))}catch(e){return err(e.message)}
   }else try{s=clean(x.state)}catch(e){return err(e.message)}
   for(let retry=0;retry<3;retry++){
    let current=await get(db,h,id);if(!current)return err('台帳が見つかりません',404);

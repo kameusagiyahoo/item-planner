@@ -6,7 +6,7 @@ const validDay=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isF
 const idOK=x=>typeof x==='string'&&/^[a-zA-Z0-9_-]{1,80}$/.test(x);
 export async function dailyBackup(env,now=Date.now()){
  const db=env.DB,day=dayOf(now),created=new Date(now).toISOString();
- await db.prepare('INSERT OR IGNORE INTO planner_daily_backups(household_id,ledger_id,day,revision,payload,created_at) SELECT household_id,ledger_id,?,revision,payload,? FROM planner_ledgers WHERE payload IS NOT NULL').bind(day,created).run();
+ await db.prepare('INSERT OR IGNORE INTO planner_daily_backups(household_id,ledger_id,day,revision,payload,created_at) SELECT household_id,ledger_id,?,revision,payload,? FROM planner_current_state WHERE payload IS NOT NULL').bind(day,created).run();
  const cutoff=dayOf(now-29*86400000);
  await db.prepare('DELETE FROM planner_daily_backups WHERE day<?').bind(cutoff).run();
  if(env.BACKUPS){
@@ -20,7 +20,7 @@ export async function operationsRoute(req,env,me,body){
  const u=new URL(req.url),path=u.pathname,db=env.DB,h=me.householdId,id=u.searchParams.get('id')||'main';
  if(!['/api/movements','/api/backups','/api/backups/version','/api/reminders'].includes(path))return null;
  if(!idOK(id))return json({error:'台帳IDが不正です'},400);
- const row=await db.prepare('SELECT revision,payload FROM planner_ledgers WHERE household_id=? AND ledger_id=?').bind(h,id).first();
+ const row=await db.prepare('SELECT revision,payload FROM planner_current_state WHERE household_id=? AND ledger_id=?').bind(h,id).first();
  if(!row)return json({error:'台帳が見つかりません'},404);
  if(path==='/api/movements'&&req.method==='GET'){
   let item=u.searchParams.get('itemId')||'',offset=Math.max(0,Math.min(100000,Math.floor(Number(u.searchParams.get('offset'))||0)));
