@@ -1,0 +1,33 @@
+export function normalizeMeta(s){
+ const range=s?.periodRanges&&typeof s.periodRanges==='object'&&!Array.isArray(s.periodRanges)?s.periodRanges:{};
+ const validDate=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&!Number.isNaN(Date.parse(x))&&new Date(x).toISOString().slice(0,10)===x;
+ return {baseDate:validDate(s.baseDate)?s.baseDate:'',periodMode:s.periodMode==='auto'?'auto':'manual',periodRanges:Object.fromEntries((s.periods||[]).filter(p=>Object.hasOwn(range,p)&&range[p]&&Number.isInteger(range[p].start)&&Number.isInteger(range[p].end)&&range[p].start>=-3650&&range[p].end<=3650&&range[p].start<=range[p].end).map(p=>[p,{start:range[p].start,end:range[p].end}]))};
+}
+export function periodState(s,p,day){
+ if(!p)return 'unknown';
+ if(s.periodMode==='auto'&&s.baseDate){const r=s.periodRanges?.[p];if(!r)return 'unknown';const today=day||new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());const d=Math.round((Date.parse(today)-Date.parse(s.baseDate))/86400000);return d<r.start?'future':d>r.end?'past':'current'}
+ let curr=s.periods.indexOf(s.current),i=s.periods.indexOf(p);return curr<0||i<0?'unknown':i<curr?'past':i===curr?'current':'future';
+}
+export function activePeriods(s,day){return s.periods.filter(p=>periodState(s,p,day)==='current')}
+export function assess(s,p,i){
+ let required=p.need,have=i.have;
+ if(i.kind==='consumable'){
+  const order=s.periods.indexOf(p.use);
+  if(order>=0&&periodState(s,p.use)!=='past'){const relevant=s.plans.filter(q=>q.itemId===i.id&&s.periods.indexOf(q.use)>=0&&s.periods.indexOf(q.use)<=order&&periodState(s,q.use)!=='past');required=relevant.some(q=>q.need==null)?null:relevant.reduce((a,q)=>a+q.need,0)}
+ }
+ if(required==null||have==null){const timing=required==null&&have==null?'必要数・所持数未確認':required==null?'必要数未確認':'所持数未確認';return {q:'要確認',timing,tone:'future',text:'要確認 / '+timing,delta:null,required}}
+ const delta=required-have,q=delta>0?'不足'+delta:delta<0?'余剰'+(-delta):'充足',u=periodState(s,p.use),b=periodState(s,p.buy),timing=delta<=0?'充足済':['past','current'].includes(u)?'使用時期到達':b==='past'?'予定超過':b==='current'?'購入予定期':b==='future'?'将来購入':'時期未設定';
+ return {q,timing,tone:delta<=0?'ok':['予定超過','使用時期到達'].includes(timing)?'late':timing==='購入予定期'?'warn':'future',text:q+' / '+timing,delta,required};
+}
+export function mergeLedger(base,local,remote){
+ const eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b),conflicts=[];
+ const obj=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
+ function merge(b,l,r,path){
+  if(eq(l,r)||eq(b,r))return l;if(eq(b,l))return r;
+  if(obj(b)&&obj(l)&&obj(r)){let out={};for(const k of new Set([...Object.keys(b),...Object.keys(l),...Object.keys(r)])){const x=merge(b[k],l[k],r[k],path+'.'+k);if(x!==undefined)Object.defineProperty(out,k,{value:x,enumerable:true,writable:true,configurable:true})}return out}
+  if(['.items','.plans'].includes(path)&&[b,l,r].every(Array.isArray)){const m=a=>new Map(a.map(x=>[x.id,x]));let bm=m(b),lm=m(l),rm=m(r);return [...new Set([...rm.keys(),...lm.keys(),...bm.keys()])].map(id=>merge(bm.get(id),lm.get(id),rm.get(id),path+'.'+id)).filter(x=>x!==undefined)}
+  conflicts.push(path);return l;
+ }
+ const strip=x=>{let y={...x};delete y.updated;return y};
+ return {state:{...merge(strip(base),strip(local),strip(remote),''),updated:remote.updated},conflicts};
+}
