@@ -6,7 +6,7 @@ import worker from '../worker/index.mjs';
 import {clean} from '../worker/validation.mjs';
 const state={version:1,title:'台帳',periods:['今'],current:'今',items:[{id:'a',name:'ガーゼ',category:'衣類',have:1,memo:'',notes:{}}],plans:[{id:'p',itemId:'a',need:2,buy:'今',use:'今',notes:{need:'予備'}}]};
 function fixture(){
- const sqlite=new DatabaseSync(':memory:');sqlite.exec(readFileSync('drizzle/0001_native_accounts.sql','utf8'));sqlite.exec(readFileSync('drizzle/0002_admin_invitation.sql','utf8'));
+ const sqlite=new DatabaseSync(':memory:');sqlite.exec(readFileSync('drizzle/0001_native_accounts.sql','utf8'));sqlite.exec(readFileSync('drizzle/0002_admin_invitation.sql','utf8'));sqlite.exec(readFileSync('drizzle/0003_ledger_v2.sql','utf8'));
  const DB={prepare(sql){let args=[];return {bind(...v){args=v;return this},async first(){return sqlite.prepare(sql).get(...args)||null},async all(){return {results:sqlite.prepare(sql).all(...args)}},async run(){let r=sqlite.prepare(sql).run(...args);return {meta:{changes:Number(r.changes)}}}}},async batch(stmts){sqlite.exec('BEGIN');try{let results=[];for(const s of stmts)results.push(await s.run());sqlite.exec('COMMIT');return results}catch(e){sqlite.exec('ROLLBACK');throw e}}};
  const origin='https://item-planner.example.workers.dev',env={DB};const adminInvite=sqlite.prepare(readFileSync('scripts/issue-admin-invitation.sql','utf8')).get().token;
  const call=(path,method='GET',data,cookie='',override=origin)=>worker.fetch(new Request(origin+path,{method,headers:{Origin:override,'CF-Connecting-IP':'192.0.2.1',Cookie:cookie,...(data?{'Content-Type':'application/json'}:{})},...(data?{body:JSON.stringify(data)}:{})}),env);
@@ -15,7 +15,7 @@ function fixture(){
 const authCookie=r=>r.headers.get('Set-Cookie').split(';')[0];
 test('ledger schema validation',()=>{assert.equal(clean(state).items.length,1);assert.throws(()=>clean({...state,plans:[{...state.plans[0],itemId:'missing'}]}))});
 test('accounts, CSRF, invitations, sessions, recovery and atomic revision',async()=>{
- const {call,adminInvite,sqlite}=fixture();
+ const {call,adminInvite,sqlite,env}=fixture();
  assert.equal((await call('/api/ledger')).status,401);
  assert.equal((await call('/api/auth/setup','POST',{email:'admin@example.com',password:'safe-password-123',invite:adminInvite},'','https://evil.example')).status,403);
  assert.equal((await call('/api/auth/setup','POST',{email:'admin@example.com',password:'safe-password-123',invite:'0'.repeat(64)})).status,403);
@@ -33,7 +33,24 @@ test('accounts, CSRF, invitations, sessions, recovery and atomic revision',async
  r=await call('/api/auth/register','POST',{email:'family@example.com',password:'safe-password-123',invite});assert.equal(r.status,201);let member=authCookie(r);
  assert.equal((await call('/api/invite','POST',{email:'other@example.com'},member)).status,403);
  assert.equal((await call('/api/ledger','GET',undefined,member)).status,200);
- let writes=await Promise.all([call('/api/ledger','PUT',{revision:1,state},admin),call('/api/ledger','PUT',{revision:1,state},member)]);assert.deepEqual(writes.map(x=>x.status).sort(),[200,409]);
+ let a={...state,items:[{...state.items[0],have:3}]}, b={...state,plans:[{...state.plans[0],need:4}]};
+ let writes=await Promise.all([call('/api/ledger','PUT',{revision:1,state:a},admin),call('/api/ledger','PUT',{revision:1,state:b},member)]);assert.deepEqual(writes.map(x=>x.status).sort(),[200,200]);
+ let merged=await (await call('/api/ledger','GET',undefined,admin)).json();assert.equal(merged.state.items[0].have,3);assert.equal(merged.state.plans[0].need,4);assert.equal(merged.revision,3);
+ let conflict=await call('/api/ledger','PUT',{revision:1,state:{...state,items:[{...state.items[0],have:7}]}},member);assert.equal(conflict.status,409);
+ assert.equal((await call('/api/ledger','PUT',{revision:1,state:a,strict:true},admin)).status,409);
+ let history=await (await call('/api/history','GET',undefined,admin)).json();assert.equal(history.versions.length,3);
+ assert.equal((await (await call('/api/history/version?revision=1','GET',undefined,admin)).json()).state.items[0].have,1);
+ assert.equal(sqlite.prepare('SELECT count(*) AS n FROM planner_items').get().n,1);
+ let newLedger=await (await call('/api/ledgers','POST',{title:'旅行準備'},admin)).json();assert.ok(newLedger.id);assert.equal((await (await call('/api/ledger?id='+newLedger.id,'GET',undefined,admin)).json()).state.title,'旅行準備');
+ assert.equal((await call('/api/agent/tokens','POST',{label:'test'},member)).status,403);
+ let agent=await (await call('/api/agent/tokens','POST',{label:'test'},admin)).json();assert.equal(agent.token.length,64);
+ let agentCall=async(params,token=agent.token)=>worker.fetch(new Request('https://item-planner.example.workers.dev/mcp',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,...params})}),env);
+ assert.equal((await agentCall({method:'tools/list'},'0'.repeat(64))).status,401);
+ let tools=await (await agentCall({method:'tools/list'})).json();assert.equal(tools.result.tools.length,2);
+ let sr=await (await agentCall({method:'tools/call',params:{name:'search_items',arguments:{ledgerId:'main'}}})).json();assert.equal(JSON.parse(sr.result.content[0].text).rows[0].所持数,3);
+ let tokens=(await (await call('/api/agent/tokens','GET',undefined,admin)).json()).tokens;
+ assert.equal((await call('/api/agent/revoke','POST',{id:tokens[0].id},admin)).status,200);
+ assert.equal((await agentCall({method:'tools/list'})).status,401);
  let members=(await (await call('/api/members','GET',undefined,admin)).json()).members;let id=members.find(x=>x.email==='family@example.com').id;
  assert.equal((await call('/api/members/remove','POST',{id},admin)).status,200);
  assert.equal((await call('/api/ledger','GET',undefined,member)).status,401);
