@@ -28,7 +28,7 @@ export async function plannerRoute(req,db,me,body){
    let current=await get(db,h,id);if(!current)return err('台帳が見つかりません',404);
    let next=s,merged=false;
    if(current.revision!==x.revision){
-    if(!current.state||x.revision===0)return err('他の端末で更新されました',409);
+    if(x.strict===true||!current.state||x.revision===0)return err('他の端末で更新されました',409);
     let v=await db.prepare('SELECT payload FROM planner_versions WHERE household_id=? AND ledger_id=? AND revision=?').bind(h,id,x.revision).first();
     if(!v)return err('古い版のため自動統合できません。JSONを退避してください',409);
     let m=mergeLedger(clean(JSON.parse(v.payload),true),s,current.state);
@@ -37,8 +37,8 @@ export async function plannerRoute(req,db,me,body){
     merged=true
    }
    let payload=JSON.stringify(next);if(encoder.encode(payload).length>MAX)return err('台帳が大きすぎます',413);
-   let r=current.revision===0?await db.prepare('INSERT INTO planner_ledgers(household_id,ledger_id,revision,payload,updated_at,updated_by) VALUES(?,?,1,?,?,?) ON CONFLICT(household_id,ledger_id) DO NOTHING').bind(h,id,payload,next.updated,me.userId).run():await db.prepare('UPDATE planner_ledgers SET revision=revision+1,payload=?,updated_at=?,updated_by=? WHERE household_id=? AND ledger_id=? AND revision=?').bind(payload,next.updated,me.userId,h,id,current.revision).run();
-   if(r.meta.changes===1)return resp({revision:current.revision+1,state:next,updatedAt:next.updated,merged})
+   let r=current.revision===0?await db.prepare('INSERT INTO planner_ledgers(household_id,ledger_id,revision,payload,updated_at,updated_by) VALUES(?,?,1,?,?,?) ON CONFLICT(household_id,ledger_id) DO NOTHING RETURNING revision').bind(h,id,payload,next.updated,me.userId).first():await db.prepare('UPDATE planner_ledgers SET revision=revision+1,payload=?,updated_at=?,updated_by=? WHERE household_id=? AND ledger_id=? AND revision=? RETURNING revision').bind(payload,next.updated,me.userId,h,id,current.revision).first();
+   if(r?.revision===current.revision+1)return resp({revision:current.revision+1,state:next,updatedAt:next.updated,merged})
   }return err('同時更新が集中しています。再試行してください',409)
  }
  if(path==='/api/history'&&req.method==='GET'){
