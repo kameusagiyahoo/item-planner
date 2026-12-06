@@ -1,7 +1,7 @@
 name: Validate native application
 on:
   push:
-    branches: [main]
+    branches: [main, 'upgrade/**']
   pull_request:
     branches: [main]
   workflow_dispatch:

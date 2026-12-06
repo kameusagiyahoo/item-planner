@@ -1,10 +1,9 @@
 # AGENTS.md
-- Canonical repository kameusagiyahoo/item-planner; main branch. Use Japanese in product copy and documentation.
-- Preserve the approved compact mobile/PC UI, the 8 columns, per-cell notes, period definitions, grouping, timeline and CSV/HTML/JSON I/O.
-- Canonical target: Cloudflare Workers Builds, same-origin Worker + static assets, D1, native email/password accounts and invite-based family sharing. Do not reuse the kakeibo D1 or its secrets.
-- Legacy root index.html is the source UI and existing GitHub Pages fallback. scripts/build.mjs generates dist/index.html using scripts/native-client.mjs; do not edit generated dist. When changing source markers, update transform and validate.
-- Never commit credentials, live ledger content, administrator invitation codes, recovery codes, OAuth client secrets, cookies or tokens. Keep private data out of GitHub. Do not print secrets.
-- D1 is the only authoritative source in native mode. Google Drive is export-only in native mode. Do not implement bidirectional synchronization.
-- Every shared API checks authenticated household membership and admin-only mutations. Never trust client-supplied household IDs. Maintain atomic revision checks. No automatic overwrite of conflicting changes.
-- Run npm run context, npm run validate, and where available local D1 tests before deploy. Use sequential migrations, never reset a live D1. Report unverified external settings in TODO.md.
-- No destructive removal of legacy deployment until user confirms the replacement works. No claiming deployment success without verification.
+- Canonical repository kameusagiyahoo/item-planner, main; staging branches must pass validation before production. Japanese UI/docs.
+- Canonical native source: app/template.html, app/ui.js, app/session.js, app/drive.js; worker/model.mjs is shared domain logic. scripts/build.mjs bundles a standalone HTML. Root index.html and cloudflare/ are legacy; do not modify them for native work.
+- Preserve the approved eight-column compact ledger, per-cell notes, complete list, time planning, CSV/JSON/HTML export. Null is unknown, not zero; never silently infer user quantities or dates.
+- Cloudflare Workers Builds: npm run validate; npm run deploy:cloudflare. D1 migrations are sequential and non-destructive. Never reset production or reuse kakeibo DB. Preserve old ledger data and revision history.
+- planner_ledgers is authoritative, planner_items/planner_plans are materialized SQL projections, planner_versions holds the last 100 snapshots per ledger. Keep atomic revision checks and field-level three-way merge from retained history. Reject conflicting updates and strict replacement on stale revision.
+- Authentication uses individual accounts, secure same-origin sessions, D1-issued one-time initial admin invitation, family invites. Authorize all operations by server-side household membership. Agent keys are admin-issued, hashed, read-only, scoped to household, expire and can be revoked. Never commit or print credentials or private ledger data.
+- Google Drive is only a reference output; auto-export is opt-in and browser-active with valid Google token, no background sync. Do not add a public data endpoint.
+- Run npm run context, npm run validate, local/real D1 tests if available. Keep TODO.md and docs/SESSION_HANDOFF.md accurate; never claim production or iPhone tests not actually performed.

@@ -1,11 +1,10 @@
 # TODO
-- [ ] Create a separate Cloudflare D1 named item-planner-native (APAC if available); bind DB with actual database_id in wrangler.jsonc.
-- [ ] Connect GitHub repo to Cloudflare Workers Builds for worker item-planner. Build npm run validate; deploy npm run deploy:cloudflare; main only, preview builds disabled until a separate test DB is configured.
-- [ ] Issue one-time administrator invitation from D1 Console using scripts/issue-admin-invitation.sql. SETUP_KEY is no longer used. Set Node 22+ build version; npm install if lockfile is absent.
-- [ ] Verify production migration, /api/health, native account setup, invitation, two devices and revision conflict.
-- [ ] Export existing legacy data JSON before migration; import into native account and verify. Keep legacy page until confirmed.
-- [ ] Configure Google OAuth allowed origin for the new workers.dev URL; verify JSON export and actual agent retrieval.
-- [ ] After confirmation, make repository private and disable old Pages/legacy workflow; do not delete existing data.
-- [ ] Validate SQLite/Worker tests in actual Node 22+ build; current in-chat tests were limited to generated JS syntax and code inspection.
-- [ ] Security review, real D1 and iPhone tests, backup/restore procedures, rate-limit policy and member re-invitation.
-- [ ] Future: normalized per-record SQL tables, independent household management, revision merge, automatic Drive output, optional MCP.
+- [x] D1 ID and Worker Builds configured; initial admin registration and Excel/JSON import reported successful by user.
+- [x] Native v2 source and non-destructive migration, null quantities, period ranges, consumables, progress, multi-ledger, revision history, merge, persistent dirty drafts, PWA manifest, read-only MCP and active-session Drive auto-export implemented on upgrade branch.
+- [ ] Verify native v2 production deployment and migration, same item count/notes after reload, 2 real devices, iPhone, restore, network interruptions.
+- [ ] Explicitly convert provisional quantities using review action; user confirms known actual values before conversion.
+- [ ] Verify Google OAuth on new origin; actual Drive export and automatic export; unattended Drive export requires a separate server OAuth flow and secure refresh tokens.
+- [ ] Test MCP with target external agent. ChatGPT custom app OAuth integration and confirmed natural language write actions not implemented.
+- [ ] After verifying native production, disable legacy Pages and deployment workflow and change GitHub repository to Private (requires GitHub admin UI).
+- [ ] Full row-level SQL CRUD instead of snapshot-authoritative plus SQL projections, independent scheduled off-site backup, richer conflict resolution, multiple households, re-inviting removed users and security review.
+- [ ] PWA install and icon behavior on actual iPhone; no service worker/offline app launch implemented. Offline already-open edits persist as scoped drafts.
