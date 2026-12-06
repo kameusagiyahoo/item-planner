@@ -14,7 +14,7 @@
     {
       "binding": "DB",
       "database_name": "item-planner-native",
-      "database_id": "REPLACE_WITH_D1_ID",
+      "database_id": "bfe00304-246e-49f3-b2e3-0994f0e179c7",
       "migrations_dir": "drizzle"
     }
   ],
