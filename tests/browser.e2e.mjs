@@ -22,7 +22,7 @@ let browser;
 try{
  browser=await chromium.launch({headless:true});
  const ctx=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:2});
- const [name,value]=cookie.split('=');await ctx.addCookies([{name,value,url:origin,httpOnly:true,sameSite:'Strict'}]);
+ const [name,value]=cookie.split('=');await ctx.addCookies([{name,value,url:origin,httpOnly:true,secure:true,sameSite:'Strict'}]);
  const page=await ctx.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());
  await page.goto(origin);await page.getByText('実機相当テスト',{exact:false}).first().waitFor();
  await page.locator('.mobile-list button[data-action="detail"]').first().waitFor();
@@ -42,6 +42,6 @@ try{
  assert.equal(await page.evaluate(()=>Object.keys(localStorage).some(k=>k.includes('-draft-'))),true);
  await ctx.setOffline(false);await page.waitForFunction(()=>document.querySelector('#cf-status')?.textContent==='共有保存済み');
  live=await (await call('/api/ledger','GET',null,cookie)).json();assert.equal(live.state.items[0].have,3);assert.equal(live.state.items[0].unitPrice,300);
- assert.deepEqual(errors,[]);
+ await page.evaluate(()=>navigator.serviceWorker.ready);await page.waitForFunction(()=>!!navigator.serviceWorker.controller);const cached=await page.evaluate(async()=>{const keys=await caches.keys();const all=[];for(const key of keys)for(const req of await (await caches.open(key)).keys())all.push(new URL(req.url).pathname);return all});assert.ok(cached.includes('/'));assert.ok(cached.every(x=>['/','/manifest.webmanifest','/icon.svg'].includes(x)));await ctx.setOffline(true);await page.reload();await page.getByText('オフラインです。再接続後にログインしてください。',{exact:true}).waitFor();assert.equal(await page.locator('.mobile-list').count(),0);assert.deepEqual(errors,[]);
  await ctx.close();console.log('Browser E2E passed: mobile review, cost, persistence, offline edit and reconnection');
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));sqlite.close()}

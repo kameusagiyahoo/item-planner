@@ -39,4 +39,4 @@ function nativeModule(){
 
 const cf=nativeModule();
 render();
-if(!readonly&&globalThis.navigator?.serviceWorker&&location.protocol==='https:')navigator.serviceWorker.register('/sw.js').catch(()=>{});
+if(!readonly&&globalThis.navigator?.serviceWorker&&globalThis.isSecureContext===true)navigator.serviceWorker.register('/sw.js').catch(()=>{});
