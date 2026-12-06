@@ -99,3 +99,16 @@ test('v3 quantity movements, goals, archive, copy, backup and restore',async()=>
  assert.equal((await call('/api/backups')).status,401);assert.equal((await call('/api/movements')).status,401);
  await dailyBackup(env,at+31*86400000);assert.equal(sqlite.prepare("SELECT count(*) AS n FROM planner_daily_backups WHERE day='2026-12-08'").get().n,0);
 });
+
+test('current runtime does not require retired ledger table',async()=>{
+ const {call,sqlite,adminInvite}=fixture();
+ const r=await call('/api/auth/setup','POST',{email:'cleanup@example.com',password:'safe-password-123',invite:adminInvite});assert.equal(r.status,201);
+ const cookie=authCookie(r);assert.equal((await call('/api/ledger','PUT',{revision:0,state},cookie)).status,200);
+ // Isolated in-memory fixture only. Never execute this against production.
+ sqlite.exec('DROP TABLE household_ledgers');
+ const health=await (await call('/api/health')).json();assert.equal(health.database,'ready');assert.equal(health.appVersion,'3.1.0');
+ const x=await (await call('/api/ledger','GET',undefined,cookie)).json();assert.equal(x.state.items[0].name,'ガーゼ');
+ const changed=structuredClone(x.state);changed.items[0].have=7;
+ assert.equal((await call('/api/ledger','PATCH',{revision:x.revision,delta:deltaLedger(x.state,changed)},cookie)).status,200);
+ assert.equal((await (await call('/api/ledger','GET',undefined,cookie)).json()).state.items[0].have,7);
+});

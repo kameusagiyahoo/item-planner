@@ -1,13 +1,16 @@
-# Session handoff
-Repository: https://github.com/kameusagiyahoo/item-planner
-Production: https://item-planner.nywhatisbudou.workers.dev ; Worker Builds, D1 item-planner-native. Use npm run context.
-Native v2: app/template.html, app/ui.js, app/session.js, app/drive.js, worker/model.mjs, worker/validation.mjs, worker/planner-api.mjs, worker/index.mjs. Build concatenates domain and browser code into dist/index.html, preserves self-contained HTML export. Legacy root index.html and old backend are not canonical.
-Migration 0003 creates planner_ledgers, planner_versions, planner_items/planner_plans projections, planner_agent_tokens. Copies existing household_ledgers to main without deletion; legacy triggers protect writes during deployment. New writes go only to planner_ledgers; do not rollback to legacy Worker without data reconciliation. Full snapshots and last 100 saved versions retained, SQL projections updated transactionally by triggers; ordinary edits use PATCH containing only changed item/plan records and metadata; snapshot remains authoritative for compatible export and merge, not fully normalized row-level CRUD.
-State v1 is backward-compatible with optional metadata: null quantities, item.kind reusable/consumable, baseDate/periodMode/periodRanges. User confirms migration of provisional numeric values. Consumable forecast sums non-past known use-period plans through a target period, does not infer physical consumption. Dates relative to user-defined base and JST, no automatic medical dates.
-Individual account, one household, multiple ledgers. Persistent dirty drafts are localStorage-scoped to user/household/ledger, clean drafts removed. Same-field conflicts require explicit resolution via export/reload; independent changes merge. History restore is strict and creates a new revision. No automatic irreversible deletes.
-AI: POST /mcp implements read-only 2025-era Streamable HTTP JSON-RPC subset with list_ledgers, search_items and prepare_quantity_changes (read-only proposal JSON). Use administrator-issued bearer key valid 30 days; no OAuth discovery, no direct write tools. Paste proposal JSON into app for explicit preview and strict revision-checked save. Direct ChatGPT app integration not tested. Drive opt-in auto output while app open with OAuth access token valid; not scheduled while closed. Config is per ledger and user.
-Production migration, device behavior, Google OAuth origin and direct MCP client connection require actual verification. See TODO.md.
+# 開発引き継ぎ
 
-Native v3: migration 0004 is additive; creates daily ledger backups and quantity audit trigger. app/operations.js provides filtered sequential review, explicit quantity movement reason, purpose/dependency groups, in-app reminders, archive/copy/template and backup views. Daily Cron 18:00 UTC (03:00 JST), D1 daily snapshots retained 30 days; optional private R2 BACKUPS binding must be separately configured. No external push, no AI feature expansion. No account secrets in ledger backups. Validate actual Cron and device behavior after deploy.
+本番 https://item-planner.nywhatisbudou.workers.dev/、GitHub kameusagiyahoo/item-planner、main、Cloudflare Workers Builds、D1 item-planner-native。現行版のソースは app/ と worker/ のみ。npm run context → AGENTS.md / TODO.md / 本ファイル。npm run validate で検証する。
 
-V3 movement history records existing items whose on-hand quantities change, per committed revision. Explicit purchase/use/discard/etc. operations flush promptly and require a clean shared base; generic bulk edits may coalesce before sync. Initial creation and deletion are not stock movements. D1 backup restores create a new revision; daily snapshots preserve the first saved version of each JST day.
+## 現行設計
+- app/template.html、ui.js、operations.js、session.js、drive.js を共有モデル・バリデーションと合わせて scripts/build.mjs が dist/ にまとめる。閲覧用HTMLの自己完結性を維持。
+- planner_ledgers が正本、planner_items / planner_plans はSQL投影、planner_versions は直近100版。通常編集は差分PATCH、復元・置換は厳格な版チェック付きPUT。変更が独立なら3-way merge、競合は停止。未同期下書きはユーザー・家族・台帳ごとのlocalStorageに保持。古いセッション下書きの救済読み込みはデータ保護のため維持。
+- planner_movements は共有保存版ごとの所持数変更。個別の理由付き増減は先に共有保存を確認して即時保存。連続確認などでは同一保存中の変更が合算される。作成・削除は数量履歴に含まない。
+- 目的グループ、依存関係、複製・テンプレート・保管、日次バックアップ、アプリ内お知らせを実装。バックアップはD1内30日。任意のR2は未設定。通知はプッシュ未対応。
+- state.version=1 はJSON互換スキーマ番号でありアプリ版ではない。null数量、kind、periodRanges、groups、archived、movement を許容。日付はJST。数量や期間の自動推定はしない。
+- 個別メール認証、家族招待、セッションCookie、初期管理者のD1発行コードを維持。外部連携はDrive参照出力のみ。既存のMCPとAI変更案は維持、新規開発保留。
+
+## マイグレーション
+0001〜0004 は履歴として保持。0003は household_ledgers を planner_ledgers にコピーし旧書き込みを引き継ぐトリガーを作成、0004は日次バックアップ・数量履歴を追加。現行APIには旧テーブルへの実行時依存なし。旧テーブルやトリガーの本番廃止は未実施。確認SQLは scripts/check-legacy-retirement.sql。実運用データの確認なしに削除しない。
+
+旧ルートHTML、旧Cloudflareコード、旧ビルドモジュール、旧デプロイワークフローはmainから除去。GitHubの履歴は保持。管理画面側のPages停止、Private化、不要ブランチ削除、本番DB廃止は別途実施。現行版のデプロイ・iPhone実機確認は別途必要。

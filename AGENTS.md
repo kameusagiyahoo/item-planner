@@ -1,9 +1,10 @@
 # AGENTS.md
-- Canonical repository kameusagiyahoo/item-planner, main; staging branches must pass validation before production. Japanese UI/docs.
-- Canonical native source: app/template.html, app/ui.js, app/session.js, app/drive.js; worker/model.mjs is shared domain logic. scripts/build.mjs bundles a standalone HTML. Root index.html and cloudflare/ are legacy; do not modify them for native work.
-- Preserve the approved eight-column compact ledger, per-cell notes, complete list, time planning, CSV/JSON/HTML export. Null is unknown, not zero; never silently infer user quantities or dates.
-- Cloudflare Workers Builds: npm run validate; npm run deploy:cloudflare. D1 migrations are sequential and non-destructive. Never reset production or reuse kakeibo DB. Preserve old ledger data and revision history.
-- planner_ledgers is authoritative, planner_items/planner_plans are materialized SQL projections, planner_versions holds the last 100 snapshots per ledger. Keep atomic revision checks and field-level three-way merge from retained history. Reject conflicting updates and strict replacement on stale revision.
-- Authentication uses individual accounts, secure same-origin sessions, D1-issued one-time initial admin invitation, family invites. Authorize all operations by server-side household membership. Agent keys are admin-issued, hashed, read-only, scoped to household, expire and can be revoked. Never commit or print credentials or private ledger data.
-- Google Drive is only a reference output; auto-export is opt-in and browser-active with valid Google token, no background sync. Do not add a public data endpoint.
-- Run npm run context, npm run validate, local/real D1 tests if available. Keep TODO.md and docs/SESSION_HANDOFF.md accurate; never claim production or iPhone tests not actually performed.
+
+- Canonical repository: kameusagiyahoo/item-planner, main. Use a staging branch and pass npm run validate before updating main. Japanese UI/docs.
+- Only current runtime sources: app/ (template.html, ui.js, operations.js, session.js, drive.js) and worker/ (index.mjs, planner-api.mjs, operations.mjs, model.mjs, validation.mjs). Build with scripts/build.mjs. Do not reintroduce a second frontend, GitHub Pages app, or alternative deploy workflow.
+- Deployment: Cloudflare Workers Builds, npm run validate, npm run deploy:cloudflare. D1 DB binding; never reset production, reuse another app's DB, or edit applied migrations. Preserve existing data and backups; any destructive migration requires explicit verification and approval.
+- Preserve eight-column ledger, per-cell notes, quantity null/zero distinction, timelines, purpose groups, daily operations, CSV/JSON/HTML exports. No silent inference of quantities or dates.
+- planner_ledgers is authoritative; planner_items/planner_plans are SQL projections. Preserve atomic revision checks, independent-change merge, conflict rejection, history and strict replacement. Keep dirty drafts and daily backups intact.
+- Authenticate and authorize every private API by household membership. No credentials or private records in Git. Preserve one-time administrator invitations, secure session cookies and family account management.
+- AI/MCP development is paused. Preserve existing read-only tools and confirmed proposal mechanism, but prioritize standalone ledger features. Drive is an optional output, not the database.
+- Read README.md, TODO.md, docs/SESSION_HANDOFF.md and docs/USAGE.md. Verify actual device/deployment behavior before claiming success.

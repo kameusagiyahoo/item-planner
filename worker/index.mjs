@@ -1,4 +1,3 @@
-import {clean} from './validation.mjs';
 import {plannerRoute,mcpRoute} from './planner-api.mjs';
 import {dailyBackup,operationsRoute} from './operations.mjs';
 const enc=new TextEncoder(), COOKIE='__Host-item_planner_session', DAY=86400000, MAX=500000;
@@ -17,7 +16,6 @@ async function body(req,max=MAX){if(Number(req.headers.get('Content-Length')||0)
 async function limit(db,req,kind,email=''){let ip=req.headers.get('CF-Connecting-IP')||'unknown',now=Date.now(),start=Math.floor(now/600000)*600000;let keys=[await hash(kind+':ip:'+ip)];if(email)keys.push(await hash(kind+':email:'+email));for(const k of keys){let r=await db.prepare('INSERT INTO auth_limits(key,window_start,attempts) VALUES(?,?,1) ON CONFLICT(key) DO UPDATE SET attempts=CASE WHEN window_start=excluded.window_start THEN attempts+1 ELSE 1 END,window_start=excluded.window_start RETURNING attempts').bind(k,start).first();if(r.attempts>10)return false}return true}
 async function context(db,req){let t=cookieToken(req);if(!/^[0-9a-f]{64}$/.test(t))return null;return db.prepare('SELECT u.id AS userId,u.email,m.household_id AS householdId,m.role,h.name AS householdName FROM auth_sessions s JOIN users u ON u.id=s.user_id JOIN household_members m ON m.user_id=u.id JOIN households h ON h.id=m.household_id WHERE s.token_hash=? AND s.expires_at>?').bind(await hash(t),Date.now()).first()}
 async function session(db,userId){let t=token();await db.batch([db.prepare('DELETE FROM auth_sessions WHERE expires_at<=?').bind(Date.now()),db.prepare('DELETE FROM auth_limits WHERE window_start<?').bind(Date.now()-86400000),db.prepare('INSERT INTO auth_sessions(token_hash,user_id,expires_at) VALUES(?,?,?)').bind(await hash(t),userId,Date.now()+7*DAY)]);return cookie(t)}
-async function ledger(db,h){let r=await db.prepare('SELECT revision,payload,updated_at FROM household_ledgers WHERE household_id=?').bind(h).first();return r?{revision:r.revision,state:JSON.parse(r.payload),updatedAt:r.updated_at}:{revision:0,state:null,updatedAt:null}}
 async function account(db,req,env,path){
  if(path==='/api/auth/status'&&req.method==='GET'){let b;try{b=await db.prepare('SELECT id FROM bootstrap WHERE id=1').first()}catch(e){const message=String(e?.message||e);console.error('D1 auth status failed',message.slice(0,300));return reply({error:/no such table/i.test(message)?'D1の初期テーブルが未作成です。マイグレーションを実行してください。':'D1の読み取りに失敗しました。Cloudflareのログを確認してください。',code:/no such table/i.test(message)?'MIGRATION_REQUIRED':'D1_QUERY_FAILED'},503)}return reply({user:await context(db,req),initialized:!!b})}
  if(req.method!=='POST')return fail('Method not allowed',405);
@@ -64,7 +62,7 @@ export default {async scheduled(event,env,ctx){ctx.waitUntil(dailyBackup(env,eve
  if(path==='/api/health'&&req.method==='GET'){
   
   if(!env.DB)return reply({ok:false,database:'binding_missing'},503);
-  const required=['households','users','household_members','bootstrap','auth_sessions','invitations','household_ledgers','auth_limits','admin_bootstrap_invites','planner_ledgers','planner_versions','planner_items','planner_plans','planner_agent_tokens','planner_daily_backups','planner_movements'];
+  const required=['households','users','household_members','bootstrap','auth_sessions','invitations','auth_limits','admin_bootstrap_invites','planner_ledgers','planner_versions','planner_items','planner_plans','planner_agent_tokens','planner_daily_backups','planner_movements'];
   try{
    await env.DB.prepare('SELECT 1 AS ok').first();
    const rows=await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table'").all();
@@ -72,7 +70,7 @@ export default {async scheduled(event,env,ctx){ctx.waitUntil(dailyBackup(env,eve
    if(missingTables.length)return reply({ok:false,database:'migration_required',missingTables},503);
    const initialized=!!(await env.DB.prepare('SELECT id FROM bootstrap WHERE id=1').first());
    const adminInvitationReady=!initialized&&!!(await env.DB.prepare('SELECT id FROM admin_bootstrap_invites WHERE id=1 AND expires_at>?').bind(Date.now()).first());
-   return reply({ok:true,database:'ready',initialized,adminInvitationReady});
+   return reply({ok:true,database:'ready',initialized,adminInvitationReady,schemaVersion:4,appVersion:'3.1.0'});
   }catch(e){console.error('D1 readiness check failed',String(e?.message||e).slice(0,300));return reply({ok:false,database:'query_failed'},503)}
  }
  if(!env.DB)return fail('Database not configured',503);

@@ -3,7 +3,6 @@ function nativeModule(){
  if(!readonly){invite=new URLSearchParams(location.hash.slice(1)).get('invite')||'';if(invite)mode='register'}
  const fp=s=>{let x=cleanJSON(s);delete x.updated;return JSON.stringify(x)};
  const dirty=()=>rev!==null&&fp(state)!==base;
- const enabled=()=>true;
  const status=()=>readonly?'閲覧用':!me?'未ログイン':conflict?'競合・要確認':busy?'同期中':msg&&dirty()?'未同期・通信エラー':dirty()?'未同期':'共有保存済み';
  const draftKey=()=>KEY+'-draft-'+me.userId+'-'+me.householdId+'-'+ledgerId;
  const choiceKey=()=>KEY+'-selected-'+me.userId+'-'+me.householdId;
@@ -35,7 +34,7 @@ function nativeModule(){
  function remove(id){if(!confirm('このメンバーの共有アクセスを解除しますか？'))return;run(async()=>{await api('members/remove','POST',{id});closeDialog();toast('メンバーを削除しました')})}
  if(!readonly){setTimeout(()=>run(load),0);setInterval(()=>{if(me&&!busy&&!dialog.open&&!conflict&&!focused()){if(dirty())schedule();else run(()=>refresh(),{quiet:true})}},20000)}
  if(!readonly){window.addEventListener('online',()=>{if(me&&!conflict&&dirty())schedule()});document.addEventListener('visibilitychange',()=>{if(!document.hidden&&me&&!conflict&&!busy){if(dirty())schedule();else if(!focused()&&!dialog.open)run(()=>refresh(),{quiet:true})}})}
- return {gate,panel,dispatch,extra,remove,enabled,status,schedule,fresh,saveDraft,markStrict,ledgerId:()=>ledgerId,revision:()=>rev,isDirty:dirty,isAdmin:()=>me?.role==='admin',operation:(a,b)=>run(()=>serverOperation(a,b)),isBusy:()=>busy};
+ return {gate,panel,dispatch,extra,remove,status,schedule,fresh,saveDraft,markStrict,ledgerId:()=>ledgerId,revision:()=>rev,isDirty:dirty,isAdmin:()=>me?.role==='admin',operation:(a,b)=>run(()=>serverOperation(a,b)),isBusy:()=>busy};
 }
 
 const cf=nativeModule();

@@ -1,16 +1,27 @@
-# Cloudflare Workers Builds版への移行
+# Cloudflare Workers Builds 運用手順
 
-## 初期設定（家計簿アプリと同様）
-1. 現行のGitHub Pages版で台帳のJSONを保存。新しいURLはブラウザ保存領域が異なるため自動移行しない。
-2. Cloudflare DashboardのD1で別データベース item-planner-native を作成（APACを選択できる場合はAPAC）。家計簿DBと以前の item-planner DBは使用しない。Database IDを wrangler.jsonc の REPLACE_WITH_D1_ID に設定してcommit。IDは認証秘密ではない。
-3. Workers & Pages → Create application / Import a repository → GitHubの item-planner を選択。Worker名 item-planner、production branch main、root /。Build command: npm run validate、Deploy command: npm run deploy:cloudflare。Node 22以降を使用。ロックファイルがまだないため npm install を利用し、npm ci を強制しない。最初の正常ビルド後にlockfileを作成・commitする。
-4. Preview buildsは無効にする（本番DBを共有させない）。Workerのworkers.devを有効化。Cloudflare Accessはアプリ内認証を使うので原則不要。
-5. D1 Consoleで scripts/issue-admin-invitation.sql のSQLを実行し、出力されたtokenを控える。SETUP_KEYは不要。コードは1時間有効・1回限り。第三者には共有しない。
-6. Worker URLを開く。管理者登録でメール、12文字以上のパスワード、家族名、管理者招待コードを入力。復旧コードを安全に保管。アプリ設定または出力・連携から家族を招待。
-7. 旧台帳のJSONを新アプリで読み込み、D1へ保存されたことを確認。新端末から確認してから旧公開を停止し、リポジトリをPrivateへ変更。
+## 現行環境
+- Worker: item-planner / https://item-planner.nywhatisbudou.workers.dev/
+- D1: item-planner-native、binding DB、設定は wrangler.jsonc
+- 本番ブランチ: main、ルート: /
+- Build command: npm run validate
+- Deploy command: npm run deploy:cloudflare
+- Node.js 22以降、preview builds 無効（本番DBを共有しない）
+- 日次バックアップのCron: 18:00 UTC（03:00 JST）
 
-## Google Drive
-Google CloudのOAuth JavaScript originに実際の https://item-planner.<subdomain>.workers.dev を追加し、APIキーのリファラー制限にも同URLを追加。従来のGoogle Cloudプロジェクトを再利用。Driveは参照用出力のみ、手動更新。エージェントでの取得確認は別途必要。
+日常の更新は GitHub main → Workers Builds。既存D1のIDを置き換えたり、初期化したりしない。デプロイ時に未適用マイグレーションのみ順番に適用する。
 
-## 注意
-Workerの初回デプロイ、D1 ID設定、管理者招待発行、Private切替はCloudflare/GitHub管理画面で実施。旧GitHub Actions方式はこの版には不要。実際に動作するまでは旧版を保持する。Node 22 SQLite統合テストをビルドで実行するが、本番実行確認前に完了とみなさない。
+## 新規環境を構築する場合のみ
+1. 専用D1を作り、wrangler.jsonc の database_id を設定する。別アプリのDBを再利用しない。
+2. Workers Buildsで上記設定を行い、初回デプロイを完了する。
+3. D1 Consoleで scripts/issue-admin-invitation.sql を実行し、1時間有効の管理者招待コードを取得する。既に初期登録済みなら発行されない。SETUP_KEYは不要。
+4. アプリで管理者登録、復旧コード保管、必要に応じ家族招待を行う。
+
+## デプロイ後の確認
+/api/health の database が ready、appVersion が期待する値であること、ログイン後に品目数と補足、共有保存、複数端末での同期を確認。日次バックアップ実行と復元を検証。既存ユーザーは再登録不要。
+
+## 独立バックアップ
+必要に応じて非公開R2バケットを作り、Workerに BACKUPS バインディングを追加する。設定変更を wrangler.jsonc に反映し、バケットのライフサイクルで保持期間を指定する。R2の設定は未実施。アカウント認証情報は台帳JSONバックアップに含まない。
+
+## 旧環境の廃止
+旧アプリのコードはmainから除去済み。GitHub Pages、旧Worker・旧D1、GitHubリポジトリ公開設定は管理画面で状態を確認してから変更する。本番D1内の旧テーブルは移行の検証とバックアップを済ませるまで保持する。scripts/check-legacy-retirement.sql は読み取り専用の確認クエリ。旧テーブルの削除は別の承認済みマイグレーションで行う。過去の適用済みSQLは変更しない。
