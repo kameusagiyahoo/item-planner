@@ -26,11 +26,11 @@ async function account(db,req,env,path){
  if(path==='/api/auth/recover'){if(typeof x.recovery!=='string'||!/^[0-9a-f]{64}$/.test(x.recovery))return fail('復旧情報が違います',401);let u=await db.prepare('SELECT id,recovery_hash FROM users WHERE email=?').bind(email).first();let old=await hash(x.recovery);if(!u||!safeEqual(old,u.recovery_hash))return fail('復旧情報が違います',401);let salt=token(),recovery=token(),ph=await passwordHash(p,salt);let r=await db.batch([db.prepare('UPDATE users SET password_hash=?,salt=?,recovery_hash=? WHERE id=? AND recovery_hash=?').bind(ph,salt,await hash(recovery),u.id,old),db.prepare('DELETE FROM auth_sessions WHERE user_id=?').bind(u.id)]);if(r[0].meta.changes!==1)return fail('復旧情報が違います',409);return reply({ok:true,recovery},200,{'Set-Cookie':await session(db,u.id)})}
  if(path!=='/api/auth/setup'&&path!=='/api/auth/register')return fail('Not found',404);
  let id=crypto.randomUUID(),salt=token(),recovery=token(),now=Date.now(),h=crypto.randomUUID(),inviteHash='',admin=path.endsWith('/setup');
- if(admin){if(typeof env.SETUP_KEY!=='string'||env.SETUP_KEY.length<32)return fail('管理者初期設定キーが未設定です',503);if(typeof x.setup!=='string'||!safeEqual(await hash(x.setup),await hash(env.SETUP_KEY)))return fail('初期設定キーが違います',403);if(await db.prepare('SELECT id FROM bootstrap WHERE id=1').first())return fail('初期設定済みです',409)}
+ if(admin){if(await db.prepare('SELECT id FROM bootstrap WHERE id=1').first())return fail('初期設定済みです',409);if(typeof x.invite!=='string'||!/^[0-9a-f]{64}$/.test(x.invite))return fail('管理者招待コードを入力してください',403);let i=await db.prepare('SELECT id FROM admin_bootstrap_invites WHERE id=1 AND token=? AND expires_at>?').bind(x.invite,now).first();if(!i)return fail('管理者招待コードが無効または期限切れです',403)}
  else{if(typeof x.invite!=='string'||!/^[0-9a-f]{64}$/.test(x.invite))return fail('招待が無効です',403);inviteHash=await hash(x.invite);let i=await db.prepare('SELECT household_id FROM invitations WHERE token_hash=? AND email=? AND consumed_at IS NULL AND expires_at>?').bind(inviteHash,email,now).first();if(!i)return fail('招待が無効または期限切れです',403);h=i.household_id}
  let ph=await passwordHash(p,salt),rh=await hash(recovery);
  try{
-  const statements=admin?[db.prepare('INSERT INTO households(id,name,created_at) VALUES(?,?,?)').bind(h,String(x.household||'家族の台帳').trim().slice(0,100)||'家族の台帳',now),db.prepare('INSERT INTO bootstrap(id,household_id) VALUES(1,?)').bind(h),db.prepare('INSERT INTO users(id,email,password_hash,salt,recovery_hash,created_at) VALUES(?,?,?,?,?,?)').bind(id,email,ph,salt,rh,now),db.prepare("INSERT INTO household_members(household_id,user_id,role) VALUES(?,?,'admin')").bind(h,id)]:[
+  const statements=admin?[db.prepare('INSERT INTO households(id,name,created_at) SELECT ?,?,? FROM admin_bootstrap_invites WHERE id=1 AND token=? AND expires_at>? AND NOT EXISTS (SELECT 1 FROM bootstrap WHERE id=1)').bind(h,String(x.household||'家族の台帳').trim().slice(0,100)||'家族の台帳',now,x.invite,Date.now()),db.prepare('INSERT INTO bootstrap(id,household_id) VALUES(1,?)').bind(h),db.prepare('INSERT INTO users(id,email,password_hash,salt,recovery_hash,created_at) VALUES(?,?,?,?,?,?)').bind(id,email,ph,salt,rh,now),db.prepare("INSERT INTO household_members(household_id,user_id,role) VALUES(?,?,'admin')").bind(h,id),db.prepare('DELETE FROM admin_bootstrap_invites WHERE id=1').bind()]:[
   db.prepare('INSERT INTO users(id,email,password_hash,salt,recovery_hash,created_at) SELECT ?,?,?,?,?,? FROM invitations WHERE token_hash=? AND household_id=? AND email=? AND consumed_at IS NULL AND expires_at>?').bind(id,email,ph,salt,rh,now,inviteHash,h,email,now),
   db.prepare("INSERT INTO household_members(household_id,user_id,role) VALUES(?,?,'member')").bind(h,id),
   db.prepare('UPDATE invitations SET consumed_at=? WHERE token_hash=? AND consumed_at IS NULL').bind(now,inviteHash)];
@@ -43,16 +43,18 @@ export default {async fetch(req,env){
  if(!path.startsWith('/api/')){let res=await env.ASSETS.fetch(req);let h=new Headers(res.headers);h.set('Referrer-Policy','no-referrer');h.set('X-Content-Type-Options','nosniff');h.set('X-Frame-Options','SAMEORIGIN');return new Response(res.body,{status:res.status,headers:h})}
  if(!['GET','HEAD'].includes(req.method)&&req.headers.get('Origin')!==u.origin)return fail('Origin not allowed',403);
  if(path==='/api/health'&&req.method==='GET'){
-  const setupKeyConfigured=typeof env.SETUP_KEY==='string'&&env.SETUP_KEY.length>=32;
-  if(!env.DB)return reply({ok:false,database:'binding_missing',setupKeyConfigured},503);
-  const required=['households','users','household_members','bootstrap','auth_sessions','invitations','household_ledgers','auth_limits'];
+  
+  if(!env.DB)return reply({ok:false,database:'binding_missing'},503);
+  const required=['households','users','household_members','bootstrap','auth_sessions','invitations','household_ledgers','auth_limits','admin_bootstrap_invites'];
   try{
    await env.DB.prepare('SELECT 1 AS ok').first();
    const rows=await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table'").all();
    const names=new Set(rows.results.map(r=>r.name)),missingTables=required.filter(n=>!names.has(n));
-   if(missingTables.length)return reply({ok:false,database:'migration_required',missingTables,setupKeyConfigured},503);
-   return reply({ok:true,database:'ready',setupKeyConfigured});
-  }catch(e){console.error('D1 readiness check failed',String(e?.message||e).slice(0,300));return reply({ok:false,database:'query_failed',setupKeyConfigured},503)}
+   if(missingTables.length)return reply({ok:false,database:'migration_required',missingTables},503);
+   const initialized=!!(await env.DB.prepare('SELECT id FROM bootstrap WHERE id=1').first());
+   const adminInvitationReady=!initialized&&!!(await env.DB.prepare('SELECT id FROM admin_bootstrap_invites WHERE id=1 AND expires_at>?').bind(Date.now()).first());
+   return reply({ok:true,database:'ready',initialized,adminInvitationReady});
+  }catch(e){console.error('D1 readiness check failed',String(e?.message||e).slice(0,300));return reply({ok:false,database:'query_failed'},503)}
  }
  if(!env.DB)return fail('Database not configured',503);
  const db=env.DB;

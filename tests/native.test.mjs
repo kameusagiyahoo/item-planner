@@ -6,21 +6,26 @@ import worker from '../worker/index.mjs';
 import {clean} from '../worker/validation.mjs';
 const state={version:1,title:'台帳',periods:['今'],current:'今',items:[{id:'a',name:'ガーゼ',category:'衣類',have:1,memo:'',notes:{}}],plans:[{id:'p',itemId:'a',need:2,buy:'今',use:'今',notes:{need:'予備'}}]};
 function fixture(){
- const sqlite=new DatabaseSync(':memory:');sqlite.exec(readFileSync('drizzle/0001_native_accounts.sql','utf8'));
+ const sqlite=new DatabaseSync(':memory:');sqlite.exec(readFileSync('drizzle/0001_native_accounts.sql','utf8'));sqlite.exec(readFileSync('drizzle/0002_admin_invitation.sql','utf8'));
  const DB={prepare(sql){let args=[];return {bind(...v){args=v;return this},async first(){return sqlite.prepare(sql).get(...args)||null},async all(){return {results:sqlite.prepare(sql).all(...args)}},async run(){let r=sqlite.prepare(sql).run(...args);return {meta:{changes:Number(r.changes)}}}}},async batch(stmts){sqlite.exec('BEGIN');try{let results=[];for(const s of stmts)results.push(await s.run());sqlite.exec('COMMIT');return results}catch(e){sqlite.exec('ROLLBACK');throw e}}};
- const origin='https://item-planner.example.workers.dev',env={DB,SETUP_KEY:'test-only-setup-key-'.repeat(3)};
+ const origin='https://item-planner.example.workers.dev',env={DB};const adminInvite=sqlite.prepare(readFileSync('scripts/issue-admin-invitation.sql','utf8')).get().token;
  const call=(path,method='GET',data,cookie='',override=origin)=>worker.fetch(new Request(origin+path,{method,headers:{Origin:override,'CF-Connecting-IP':'192.0.2.1',Cookie:cookie,...(data?{'Content-Type':'application/json'}:{})},...(data?{body:JSON.stringify(data)}:{})}),env);
- return {call,env};
+ return {call,env,adminInvite,sqlite};
 }
 const authCookie=r=>r.headers.get('Set-Cookie').split(';')[0];
 test('ledger schema validation',()=>{assert.equal(clean(state).items.length,1);assert.throws(()=>clean({...state,plans:[{...state.plans[0],itemId:'missing'}]}))});
 test('accounts, CSRF, invitations, sessions, recovery and atomic revision',async()=>{
- const {call,env}=fixture();
+ const {call,adminInvite,sqlite}=fixture();
  assert.equal((await call('/api/ledger')).status,401);
- assert.equal((await call('/api/auth/setup','POST',{email:'admin@example.com',password:'safe-password-123',setup:env.SETUP_KEY},'','https://evil.example')).status,403);
- let r=await call('/api/auth/setup','POST',{email:'admin@example.com',password:'safe-password-123',setup:env.SETUP_KEY});assert.equal(r.status,201);let admin=authCookie(r);let recovery=(await r.json()).recovery;
+ assert.equal((await call('/api/auth/setup','POST',{email:'admin@example.com',password:'safe-password-123',invite:adminInvite},'','https://evil.example')).status,403);
+ assert.equal((await call('/api/auth/setup','POST',{email:'admin@example.com',password:'safe-password-123',invite:'0'.repeat(64)})).status,403);
+ assert.equal((await (await call('/api/health')).json()).adminInvitationReady,true);
+ let r=await call('/api/auth/setup','POST',{email:'admin@example.com',password:'safe-password-123',invite:adminInvite});assert.equal(r.status,201);let admin=authCookie(r);let recovery=(await r.json()).recovery;
  assert.ok(r.headers.get('Set-Cookie').includes('HttpOnly; Secure; SameSite=Strict'));
- assert.equal((await call('/api/auth/setup','POST',{email:'other@example.com',password:'safe-password-123',setup:env.SETUP_KEY})).status,409);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM admin_bootstrap_invites').get().n,0);
+ assert.equal(sqlite.prepare(readFileSync('scripts/issue-admin-invitation.sql','utf8')).get(),undefined);
+ assert.equal((await (await call('/api/health')).json()).initialized,true);
+ assert.equal((await call('/api/auth/setup','POST',{email:'other@example.com',password:'safe-password-123',invite:adminInvite})).status,409);
  assert.equal((await call('/api/ledger','PUT',{revision:0,state},admin)).status,200);
  assert.equal((await call('/api/ledger','PUT',{revision:0,state},admin)).status,409);
  r=await call('/api/invite','POST',{email:'family@example.com'},admin);assert.equal(r.status,200);let invite=(await r.json()).link.split('#invite=')[1];

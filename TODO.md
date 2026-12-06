@@ -1,7 +1,7 @@
 # TODO
 - [ ] Create a separate Cloudflare D1 named item-planner-native (APAC if available); bind DB with actual database_id in wrangler.jsonc.
 - [ ] Connect GitHub repo to Cloudflare Workers Builds for worker item-planner. Build npm run validate; deploy npm run deploy:cloudflare; main only, preview builds disabled until a separate test DB is configured.
-- [ ] Configure SETUP_KEY as Worker runtime secret (random >=32 chars). Set Node 22+ build version; npm install if lockfile is absent.
+- [ ] Issue one-time administrator invitation from D1 Console using scripts/issue-admin-invitation.sql. SETUP_KEY is no longer used. Set Node 22+ build version; npm install if lockfile is absent.
 - [ ] Verify production migration, /api/health, native account setup, invitation, two devices and revision conflict.
 - [ ] Export existing legacy data JSON before migration; import into native account and verify. Keep legacy page until confirmed.
 - [ ] Configure Google OAuth allowed origin for the new workers.dev URL; verify JSON export and actual agent retrieval.
