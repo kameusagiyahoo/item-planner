@@ -9,3 +9,5 @@ AI: POST /mcp implements read-only 2025-era Streamable HTTP JSON-RPC subset with
 Production migration, device behavior, Google OAuth origin and direct MCP client connection require actual verification. See TODO.md.
 
 Native v3: migration 0004 is additive; creates daily ledger backups and quantity audit trigger. app/operations.js provides filtered sequential review, explicit quantity movement reason, purpose/dependency groups, in-app reminders, archive/copy/template and backup views. Daily Cron 18:00 UTC (03:00 JST), D1 daily snapshots retained 30 days; optional private R2 BACKUPS binding must be separately configured. No external push, no AI feature expansion. No account secrets in ledger backups. Validate actual Cron and device behavior after deploy.
+
+V3 movement history records existing items whose on-hand quantities change, per committed revision. Explicit purchase/use/discard/etc. operations flush promptly and require a clean shared base; generic bulk edits may coalesce before sync. Initial creation and deletion are not stock movements. D1 backup restores create a new revision; daily snapshots preserve the first saved version of each JST day.

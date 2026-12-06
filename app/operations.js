@@ -14,7 +14,7 @@ function reviewStart(field){
 }
 function reviewPage(){
  const q=reviewQueue;if(!q)return;
- if(q.index>=q.ids.length)return showDialog('連続確認が完了しました','<div class="panel"><p>確認・保存：'+q.saved+'件</p><p>スキップ：'+q.skipped+'件</p><p class="smallnote">変更は順次共有保存します。画面上部の保存状態を確認してください。</p></div>',btn('一覧へ戻る','close','primary'));
+ if(q.index>=q.ids.length)return showDialog('連続確認が完了しました','<div class="panel"><p>確認・保存：'+q.saved+'件</p><p>スキップ：'+q.skipped+'件</p><p class="smallnote">変更は端末に随時保存し、画面を閉じた後に共有保存します。画面上部の保存状態を確認してください。</p></div>',btn('一覧へ戻る','close','primary'));
  let r=getRow(q.ids[q.index]);if(!r){q.index++;q.skipped++;return reviewPage()}
  let body='<p class="smallnote">'+(q.index+1)+' / '+q.ids.length+' 件 ・ '+esc(r.i.category)+'</p><progress class="op-progress" value="'+(q.index+1)+'" max="'+q.ids.length+'"></progress><h2>'+esc(r.i.name)+'</h2><p>'+esc(r.i.memo||'')+'</p>';
  if(q.field==='period')body+='<label class="field">購入時期<select id="op-review-buy">'+opts(state.periods,r.p.buy)+'</select></label><label class="field">使用時期<select id="op-review-use">'+opts(state.periods,r.p.use)+'</select></label><p class="smallnote">必要数：'+esc(r.p.need??'未確認')+' / 所持数：'+esc(r.i.have??'未確認')+'</p>';
@@ -42,7 +42,7 @@ function operationsPanel(){
 }
 function movementDialog(id){
  const i=state.items.find(x=>x.id===id);if(!i)return;movementItem=id;
- showDialog(i.name+' の数量変更','<p>現在の所持数：<strong>'+esc(i.have??'未確認')+'</strong></p><label class="field">理由<select id="op-reason">'+Object.entries(movementLabels).map(([k,l])=>opt(k,l,'purchase')).join('')+'</select></label><label class="field">変更方法<select id="op-method">'+opt('add','増やす',i.have===null?'set':'add')+opt('sub','減らす','')+opt('set','実数を入力',i.have===null?'set':'')+'</select></label><label class="field">数量<input id="op-amount" type="number" min="0" step="1" inputmode="numeric" placeholder="例：10"></label><label class="field">補足（任意）<textarea id="op-movement-note" maxlength="500" placeholder="購入先など"></textarea></label><p class="smallnote">未確認の所持数は実数を入力してください。空欄で実数を登録すると未確認になります。</p>',btn('記録して保存','op-movement-save','primary'))
+ showDialog(i.name+' の数量変更','<p>現在の所持数：<strong>'+esc(i.have??'未確認')+'</strong></p><label class="field">理由<select id="op-reason">'+Object.entries(movementLabels).map(([k,l])=>opt(k,l,'purchase')).join('')+'</select></label><label class="field">変更方法<select id="op-method">'+opt('add','増やす',i.have===null?'set':'add')+opt('sub','減らす','')+opt('set','実数を入力',i.have===null?'set':'add')+'</select></label><label class="field">数量<input id="op-amount" type="number" min="0" step="1" inputmode="numeric" placeholder="例：10"></label><label class="field">補足（任意）<textarea id="op-movement-note" maxlength="500" placeholder="購入先など"></textarea></label><p class="smallnote">未確認の所持数は実数を入力してください。空欄で実数を登録すると未確認になります。</p>',btn('記録して保存','op-movement-save','primary'))
 }
 function showMovementHistory(x,item,offset){
  const html=x.movements.map(m=>{let d=m.beforeQty===null||m.afterQty===null?'':m.afterQty-m.beforeQty;return '<div class="panel"><div class="op-move-row"><strong>'+esc(m.name)+'</strong><span>'+esc(movementLabels[m.reason]||'調整')+'</span></div><p>'+esc(m.beforeQty??'未確認')+' → <strong>'+esc(m.afterQty??'未確認')+'</strong> '+(d===''?'':'（'+(d>0?'+':'')+d+'）')+'</p><p class="smallnote">'+esc(new Date(m.createdAt).toLocaleString('ja-JP'))+' ・ '+esc(m.actor||'移行前・不明')+'<br>'+esc(m.note)+'</p></div>'}).join('');
@@ -75,14 +75,14 @@ function operationUI(a,b){
  if(a==='op-goal-all'||a==='op-goal-none'){for(const x of dialog.querySelectorAll('input[data-op-plan]'))x.checked=a==='op-goal-all';return}
  if(a==='op-goal-save'){let name=$('#op-goal-name').value.trim();if(!name)return toast('目的名を入力してください');let g={id:goalEditId,name,note:$('#op-goal-note').value,planIds:Array.from(dialog.querySelectorAll('input[data-op-plan]:checked')).map(x=>x.dataset.opPlan),requires:Array.from(dialog.querySelectorAll('input[data-op-requires]:checked')).map(x=>x.dataset.opRequires)};let groups=[...(state.groups||[]).filter(x=>x.id!==g.id),g];try{state.groups=normalizeGroups({...state,groups},state.plans)}catch(e){return toast(e.message)}update();closeDialog();return}
  if(a==='op-goal-delete'){if(!confirm('目的グループを削除しますか？ 物品・計画は残ります。'))return;state.groups=(state.groups||[]).filter(x=>x.id!==b.dataset.goal);update();return}
- if(a==='op-movement')return movementDialog(b.dataset.item);
+ if(a==='op-movement'){if(cf.isBusy()||cf.isDirty())return toast('共有保存が完了してから数量変更を記録してください');return movementDialog(b.dataset.item)}
  if(a==='op-movement-save'){
   let i=state.items.find(x=>x.id===movementItem),method=$('#op-method').value,raw=$('#op-amount').value,reason=$('#op-reason').value;
   if(!i||!validNumber(raw)||!MOVEMENT_REASONS.includes(reason)||!['add','sub','set'].includes(method))return toast('数量を確認してください');
   if(method!=='set'&&(raw===''||i.have===null))return toast('所持数が不明の場合は実数を入力してください');
   let n=method==='set'?qty(raw):i.have+(method==='add'?1:-1)*Number(raw);if(n!==null&&(!Number.isSafeInteger(n)||n<0))return toast('所持数が0未満または範囲外になります');
   if(n===i.have)return toast('数量に変更がありません');
-  i.movement={id:uid(),reason,note:$('#op-movement-note').value.slice(0,500)};i.have=n;if(i.notes?.have?.includes('仮値')&&!i.notes.have.includes('手動更新済み'))i.notes.have+='（数量を手動更新済み）';update();closeDialog();toast('数量変更を共有保存します');return
+  i.movement={id:uid(),reason,note:$('#op-movement-note').value.slice(0,500)};i.have=n;if(i.notes?.have?.includes('仮値')&&!i.notes.have.includes('手動更新済み'))i.notes.have+='（数量を手動更新済み）';update();closeDialog();toast('数量変更を共有保存します');cf.dispatch('cf-save');return
  }
  if(a==='op-copy')return showDialog('台帳を複製','<label class="field">新しい台帳名<input id="op-copy-title" maxlength="100" value="'+esc(state.title+' コピー')+'"></label><label class="rowselect"><input id="op-copy-template" type="checkbox">テンプレートとして作成（所持数・基準日を初期化）</label><p class="smallnote">元の台帳や数量履歴は変更しません。</p>',btn('作成','op-copy-save','primary'));
  if(a==='op-archive'){if(!confirm(state.archived?'この台帳を通常利用に戻しますか？':'この台帳を保管しますか？ お知らせの対象外になります。'))return;state.archived=!state.archived;update();toast('台帳の状態を保存します')}

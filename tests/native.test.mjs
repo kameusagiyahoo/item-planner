@@ -4,7 +4,8 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import worker from '../worker/index.mjs';
 import {clean} from '../worker/validation.mjs';
-import {deltaLedger} from '../worker/model.mjs';
+import {deltaLedger,goalStatus,reminders} from '../worker/model.mjs';
+import {dailyBackup} from '../worker/operations.mjs';
 const state={version:1,title:'台帳',periods:['今'],current:'今',items:[{id:'a',name:'ガーゼ',category:'衣類',have:1,memo:'',notes:{}}],plans:[{id:'p',itemId:'a',need:2,buy:'今',use:'今',notes:{need:'予備'}}]};
 function fixture(){
  const sqlite=new DatabaseSync(':memory:');sqlite.exec(readFileSync('drizzle/0001_native_accounts.sql','utf8'));sqlite.exec(readFileSync('drizzle/0002_admin_invitation.sql','utf8'));sqlite.exec(readFileSync('drizzle/0003_ledger_v2.sql','utf8'));sqlite.exec(readFileSync('drizzle/0004_daily_operations.sql','utf8'));
@@ -64,4 +65,37 @@ test('accounts, CSRF, invitations, sessions, recovery and atomic revision',async
  assert.equal((await call('/api/ledger','GET',undefined,admin)).status,401);let fresh=authCookie(r);
  assert.equal((await call('/api/auth/logout','POST',undefined,fresh)).status,200);
  assert.equal((await call('/api/ledger','GET',undefined,fresh)).status,401);
+});
+
+test('v3 quantity movements, goals, archive, copy, backup and restore',async()=>{
+ const {call,env,sqlite,adminInvite}=fixture();
+ const a=await call('/api/auth/setup','POST',{email:'owner@example.com',password:'safe-password-123',invite:adminInvite});assert.equal(a.status,201);const cookie=authCookie(a);
+ const initial=clean({...state,groups:[{id:'g1',name:'準備',planIds:['p'],requires:[],note:''},{id:'g2',name:'外出',planIds:['p'],requires:['g1'],note:''}]});
+ assert.equal((await call('/api/ledger','PUT',{revision:0,state:initial},cookie)).status,200);
+ assert.equal(goalStatus(initial,'g2').total,1);assert.equal(goalStatus(initial,'g2').short,1);
+ assert.equal(reminders(initial)[0].level,'use');
+ assert.throws(()=>clean({...initial,groups:[{...initial.groups[0],requires:['g2']},initial.groups[1]]}),/循環/);
+ const next=structuredClone(initial);next.items[0].have=6;next.items[0].movement={id:'m1',reason:'purchase',note:'5枚購入'};
+ let r=await call('/api/ledger','PATCH',{revision:1,delta:deltaLedger(initial,next)},cookie);assert.equal(r.status,200);let saved=await r.json();assert.equal(saved.state.items[0].have,6);
+ let log=await (await call('/api/movements?itemId=a','GET',undefined,cookie)).json();
+ assert.equal(log.movements.length,1);assert.equal(log.movements[0].beforeQty,1);assert.equal(log.movements[0].afterQty,6);assert.equal(log.movements[0].reason,'purchase');assert.equal(log.movements[0].note,'5枚購入');
+ assert.equal((await (await call('/api/reminders','GET',undefined,cookie)).json()).reminders.length,0);
+ let mirror=new Map();env.BACKUPS={async put(key,value){mirror.set(key,JSON.parse(value))}};
+ let at=Date.parse('2026-12-07T18:00:00Z');await dailyBackup(env,at);await dailyBackup(env,at);
+ assert.equal(sqlite.prepare('SELECT count(*) AS n FROM planner_daily_backups').get().n,1);assert.equal(mirror.size,1);assert.equal([...mirror.values()][0].state.items[0].have,6);
+ let list=await (await call('/api/backups','GET',undefined,cookie)).json();assert.equal(list.backups[0].day,'2026-12-08');assert.equal(list.externalConfigured,true);
+ let backup=await (await call('/api/backups/version?day=2026-12-08','GET',undefined,cookie)).json();assert.equal(backup.state.items[0].have,6);
+ let changed=structuredClone(saved.state);changed.items[0].have=0;changed.items[0].movement={id:'m2',reason:'use',note:'使用'};
+ r=await call('/api/ledger','PATCH',{revision:saved.revision,delta:deltaLedger(saved.state,changed)},cookie);assert.equal(r.status,200);saved=await r.json();
+ assert.equal((await (await call('/api/reminders','GET',undefined,cookie)).json()).reminders.length,1);
+ r=await call('/api/ledger','PUT',{revision:saved.revision,state:backup.state,strict:true},cookie);assert.equal(r.status,200);saved=await r.json();assert.equal(saved.state.items[0].have,6);
+ log=await (await call('/api/movements','GET',undefined,cookie)).json();assert.equal(log.movements.length,3);assert.equal(log.movements[0].reason,'adjust');assert.equal(log.movements[1].reason,'use');
+ r=await call('/api/ledgers','POST',{title:'複製',sourceId:'main'},cookie);assert.equal(r.status,201);let duplicate=await r.json();assert.equal(duplicate.state.items[0].have,6);assert.equal(duplicate.state.groups.length,2);assert.equal(duplicate.state.items[0].movement,null);
+ r=await call('/api/ledgers','POST',{title:'テンプレート',sourceId:'main',template:true},cookie);assert.equal(r.status,201);let tpl=await r.json();assert.equal(tpl.state.items[0].have,null);assert.equal(tpl.state.plans[0].need,2);assert.equal(tpl.state.groups.length,2);assert.equal(tpl.state.current,'');
+ assert.equal((await (await call('/api/movements?id='+duplicate.id,'GET',undefined,cookie)).json()).movements.length,0);
+ let archive={...saved.state,archived:true};r=await call('/api/ledger','PATCH',{revision:saved.revision,delta:deltaLedger(saved.state,archive)},cookie);assert.equal(r.status,200);
+ let ledgers=await (await call('/api/ledgers','GET',undefined,cookie)).json();assert.equal(ledgers.ledgers.find(l=>l.id==='main').archived,1);
+ assert.equal((await (await call('/api/reminders','GET',undefined,cookie)).json()).reminders.length,0);
+ assert.equal((await call('/api/backups')).status,401);assert.equal((await call('/api/movements')).status,401);
+ await dailyBackup(env,at+31*86400000);assert.equal(sqlite.prepare("SELECT count(*) AS n FROM planner_daily_backups WHERE day='2026-12-08'").get().n,0);
 });
