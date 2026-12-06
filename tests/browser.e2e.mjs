@@ -11,7 +11,7 @@ const files={'/':'index.html','/manifest.webmanifest':'manifest.webmanifest','/i
 const types={'/':'text/html; charset=utf-8','/manifest.webmanifest':'application/manifest+json','/icon.svg':'image/svg+xml','/sw.js':'text/javascript'};
 const env={DB,ASSETS:{async fetch(req){let p=new URL(req.url).pathname;return files[p]?new Response(readFileSync('dist/'+files[p]),{headers:{'Content-Type':types[p]}}):new Response('not found',{status:404})}}};
 let origin,server=createServer(async(req,res)=>{try{let chunks=[];for await(const b of req)chunks.push(b);let r=await worker.fetch(new Request(origin+req.url,{method:req.method,headers:req.headers,...(!['GET','HEAD'].includes(req.method)?{body:Buffer.concat(chunks)}:{})}),env);res.writeHead(r.status,Object.fromEntries(r.headers));res.end(Buffer.from(await r.arrayBuffer()))}catch(e){res.writeHead(500);res.end(String(e))}});
-await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));origin='http://127.0.0.1:'+server.address().port;
+await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));origin='http://localhost:'+server.address().port;
 const invite=sqlite.prepare(readFileSync('scripts/issue-admin-invitation.sql','utf8')).get().token;
 const call=(path,method,data,cookie='')=>worker.fetch(new Request(origin+path,{method,headers:{Origin:origin,Cookie:cookie,'Content-Type':'application/json'},...(data?{body:JSON.stringify(data)}:{})}),env);
 let auth=await call('/api/auth/setup','POST',{email:'browser@example.com',password:'safe-password-123',invite});assert.equal(auth.status,201);
@@ -22,9 +22,8 @@ let browser;
 try{
  browser=await chromium.launch({headless:true});
  const ctx=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:2});
- const [name,value]=cookie.split('=');await ctx.addCookies([{name,value,url:origin,httpOnly:true,secure:true,sameSite:'Strict'}]);
  const page=await ctx.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());
- await page.goto(origin);await page.getByText('実機相当テスト',{exact:false}).first().waitFor();
+ await page.goto(origin);await page.locator('#auth-email').fill('browser@example.com');await page.locator('#auth-password').fill('safe-password-123');await page.locator('button[data-action="cf-auth"]').click();await page.getByText('実機相当テスト',{exact:false}).first().waitFor();
  await page.locator('.mobile-list button[data-action="detail"]').first().waitFor();
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
  const click=async(a,extra='')=>page.locator('button[data-action="'+a+'"]'+extra).filter({visible:true}).first().click();
