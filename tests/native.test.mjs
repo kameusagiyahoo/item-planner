@@ -124,3 +124,24 @@ test('relational tables reconstruct state and retain price through edits and res
  r=await call('/api/ledger','PATCH',{revision:result.revision,delta},cookie);assert.equal(r.status,200);actual=(await r.json()).state;assert.equal(actual.items[0].unitPrice,200);
  assert.equal(sqlite.prepare('SELECT have FROM planner_item_rows').get().have,4);
 });
+
+test('V5 writes relational rows atomically and records actual purchase cost',async()=>{
+ const {call,sqlite,adminInvite}=fixture();const r=await call('/api/auth/setup','POST',{email:'v5@example.com',password:'safe-password-123',invite:adminInvite});const cookie=authCookie(r);
+ const initial=clean({...state,items:[{...state.items[0],kind:'consumable'}]});
+ assert.equal((await call('/api/ledger','PUT',{revision:0,state:initial},cookie)).status,200);
+ assert.equal(sqlite.prepare('SELECT payload FROM planner_ledgers').get().payload,null);
+ assert.equal(sqlite.prepare('SELECT count(*) n FROM planner_write_commands').get().n,0);
+ sqlite.exec("CREATE TABLE changed_items(n INTEGER);CREATE TRIGGER audit_test AFTER UPDATE ON planner_item_rows BEGIN INSERT INTO changed_items VALUES(1); END;");
+ let x=await (await call('/api/ledger','GET',undefined,cookie)).json(),next=structuredClone(x.state);next.title='名称だけ変更';
+ let q=await call('/api/ledger','PATCH',{revision:x.revision,delta:deltaLedger(x.state,next)},cookie);assert.equal(q.status,200);x=await q.json();
+ assert.equal(sqlite.prepare('SELECT count(*) n FROM changed_items').get().n,0);
+ next=structuredClone(x.state);next.items[0].have=5;next.items[0].movement={id:'purchase1',reason:'purchase',note:'購入',amount:700};
+ q=await call('/api/ledger','PATCH',{revision:x.revision,delta:deltaLedger(x.state,next)},cookie);assert.equal(q.status,200);x=await q.json();
+ assert.equal(sqlite.prepare('SELECT count(*) n FROM changed_items').get().n,1);
+ let total=await (await call('/api/purchase-summary','GET',undefined,cookie)).json();assert.deepEqual(total,{total:700,events:1,unknown:0});
+ assert.equal((await call('/api/forecast')).status,401);
+ assert.equal((await (await call('/api/forecast','GET',undefined,cookie)).json()).forecast[0].daily,null);
+ assert.equal((await call('/api/ledger','PUT',{revision:1,state:initial,strict:true},cookie)).status,409);
+ assert.equal((await (await call('/api/ledger','GET',undefined,cookie)).json()).state.items[0].have,5);
+ assert.equal((await call('/api/backups','POST',{},cookie)).status,200);
+});

@@ -10,3 +10,5 @@
 - Read README.md, TODO.md, docs/SESSION_HANDOFF.md and docs/USAGE.md. Verify actual device/deployment behavior before claiming success.
 
 - V4 relational read tables are populated atomically by triggers from the revision-checked write envelope; do not bypass the atomic snapshot/history writer. Cost forecast must not double-count reusable items; unknown prices/quantities are explicit. Service worker caches only public shell assets, never private API responses.
+
+- V5: use worker/repository.mjs and atomic planner_write_commands trigger. Relational rows are authoritative; JSON snapshots only history/backup/export and transient write command. Never directly modify production rows outside validated transactions. Do not drop historical migration tables without verified backup.

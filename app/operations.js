@@ -38,14 +38,14 @@ function renderAlerts(){
 }
 function operationsPanel(){
  if(readonly)return '';
- return '<section class="panel"><h3>台帳管理</h3><p class="smallnote">コピーは別台帳として作成します。テンプレートでは所持数と現在時期・基準日を初期化し、必要数・計画・目的は引き継ぎます。保管中でもデータは削除されません。</p><div class="flex">'+btn('複製・テンプレート','op-copy','soft')+btn(state.archived?'保管を解除':'台帳を保管','op-archive','soft')+btn('数量変更履歴','op-history','soft')+btn('日次バックアップ','op-backups','soft')+'</div></section>'
+ return '<section class="panel"><h3>台帳管理</h3><p class="smallnote">コピーは別台帳として作成します。テンプレートでは所持数と現在時期・基準日を初期化し、必要数・計画・目的は引き継ぎます。保管中でもデータは削除されません。</p><div class="flex">'+btn('複製・テンプレート','op-copy','soft')+btn(state.archived?'保管を解除':'台帳を保管','op-archive','soft')+btn('数量変更履歴','op-history','soft')+btn('日次バックアップ','op-backups','soft')+btn('消耗品の在庫予測','op-forecast','soft')+'</div></section>'
 }
 function movementDialog(id){
  const i=state.items.find(x=>x.id===id);if(!i)return;movementItem=id;
- showDialog(i.name+' の数量変更','<p>現在の所持数：<strong>'+esc(i.have??'未確認')+'</strong></p><label class="field">理由<select id="op-reason">'+Object.entries(movementLabels).map(([k,l])=>opt(k,l,'purchase')).join('')+'</select></label><label class="field">変更方法<select id="op-method">'+opt('add','増やす',i.have===null?'set':'add')+opt('sub','減らす','')+opt('set','実数を入力',i.have===null?'set':'add')+'</select></label><label class="field">数量<input id="op-amount" type="number" min="0" step="1" inputmode="numeric" placeholder="例：10"></label><label class="field">補足（任意）<textarea id="op-movement-note" maxlength="500" placeholder="購入先など"></textarea></label><p class="smallnote">未確認の所持数は実数を入力してください。空欄で実数を登録すると未確認になります。</p>',btn('記録して保存','op-movement-save','primary'))
+ showDialog(i.name+' の数量変更','<p>現在の所持数：<strong>'+esc(i.have??'未確認')+'</strong></p><label class="field">理由<select id="op-reason">'+Object.entries(movementLabels).map(([k,l])=>opt(k,l,'purchase')).join('')+'</select></label><label class="field">変更方法<select id="op-method">'+opt('add','増やす',i.have===null?'set':'add')+opt('sub','減らす','')+opt('set','実数を入力',i.have===null?'set':'add')+'</select></label><label class="field">数量<input id="op-amount" type="number" min="0" step="1" inputmode="numeric" placeholder="例：10"></label><label class="field">今回の購入金額（円・任意）<input id="op-purchase-amount" type="number" min="0" max="1000000000" step="1" inputmode="numeric" placeholder="購入した合計金額"><small>理由が購入・数量増加の場合のみ記録します。</small></label><label class="field">補足（任意）<textarea id="op-movement-note" maxlength="500" placeholder="購入先など"></textarea></label><p class="smallnote">未確認の所持数は実数を入力してください。空欄で実数を登録すると未確認になります。</p>',btn('記録して保存','op-movement-save','primary'))
 }
 function showMovementHistory(x,item,offset){
- const html=x.movements.map(m=>{let d=m.beforeQty===null||m.afterQty===null?'':m.afterQty-m.beforeQty;return '<div class="panel"><div class="op-move-row"><strong>'+esc(m.name)+'</strong><span>'+esc(movementLabels[m.reason]||'調整')+'</span></div><p>'+esc(m.beforeQty??'未確認')+' → <strong>'+esc(m.afterQty??'未確認')+'</strong> '+(d===''?'':'（'+(d>0?'+':'')+d+'）')+'</p><p class="smallnote">'+esc(new Date(m.createdAt).toLocaleString('ja-JP'))+' ・ '+esc(m.actor||'移行前・不明')+'<br>'+esc(m.note)+'</p></div>'}).join('');
+ const html=x.movements.map(m=>{let d=m.beforeQty===null||m.afterQty===null?'':m.afterQty-m.beforeQty;return '<div class="panel"><div class="op-move-row"><strong>'+esc(m.name)+'</strong><span>'+esc(movementLabels[m.reason]||'調整')+(m.reason==='purchase'?' / '+yen(m.amount):'')+'</span></div><p>'+esc(m.beforeQty??'未確認')+' → <strong>'+esc(m.afterQty??'未確認')+'</strong> '+(d===''?'':'（'+(d>0?'+':'')+d+'）')+'</p><p class="smallnote">'+esc(new Date(m.createdAt).toLocaleString('ja-JP'))+' ・ '+esc(m.actor||'移行前・不明')+'<br>'+esc(m.note)+'</p></div>'}).join('');
  const attr='data-item="'+esc(item)+'" data-offset="';
  showDialog('数量変更履歴','<p class="smallnote">新版への更新以降の共有保存済み変更です。同じ保存内の操作は最初と最後の数量で集計されます。</p>'+(html||'<p>履歴がありません。</p>'),(offset?btn('前の100件','op-history','soft',attr+Math.max(0,offset-100)+'"'):'')+(x.nextOffset!==null?btn('次の100件','op-history','soft',attr+x.nextOffset+'"'):''))
 }
@@ -59,7 +59,7 @@ function operationUI(a,b){
   return showDialog(g.name+' の計画',rows().filter(r=>ids.has(r.p.id)).map(r=>'<div class="panel"><strong>'+esc(r.i.name)+'</strong><p>'+esc(result(r).q)+' / '+esc(r.p.use||'時期未設定')+'</p>'+btn('詳細','detail','soft','data-id="'+esc(r.p.id)+'"')+'</div>').join('')||'対象なし')
  }
  if(readonly)return;
- if(['op-history','op-backups','op-backup-now','op-backup-download','op-backup-restore','op-copy-save'].includes(a))return cf.operation(a,b);
+ if(['op-history','op-backups','op-backup-now','op-backup-download','op-backup-restore','op-copy-save','op-forecast','op-purchases'].includes(a))return cf.operation(a,b);
  if(a==='op-review-start')return reviewStart(b.dataset.field);
  if(a.startsWith('op-review-')&&reviewQueue){let q=reviewQueue,r=getRow(q.ids[q.index]),v=$('#op-review-value');
   if(a==='op-review-minus'||a==='op-review-plus'){if(v)v.value=Math.max(0,Number(v.value||0)+(a==='op-review-plus'?1:-1));return}
@@ -82,8 +82,11 @@ function operationUI(a,b){
   if(method!=='set'&&(raw===''||i.have===null))return toast('所持数が不明の場合は実数を入力してください');
   let n=method==='set'?qty(raw):i.have+(method==='add'?1:-1)*Number(raw);if(n!==null&&(!Number.isSafeInteger(n)||n<0))return toast('所持数が0未満または範囲外になります');
   if(n===i.have)return toast('数量に変更がありません');
-  i.movement={id:uid(),reason,note:$('#op-movement-note').value.slice(0,500)};i.have=n;if(i.notes?.have?.includes('仮値')&&!i.notes.have.includes('手動更新済み'))i.notes.have+='（数量を手動更新済み）';update();closeDialog();toast('数量変更を共有保存します');cf.dispatch('cf-save');return
+  let amount=$('#op-purchase-amount').value;if(amount!==''&&(reason!=='purchase'||i.have===null||n===null||n<=i.have||money(Number(amount))===null))return toast('購入金額は購入による所持数増加時のみ入力できます');i.movement={id:uid(),reason,note:$('#op-movement-note').value.slice(0,500),...(amount!==''?{amount:Number(amount)}:{})};i.have=n;if(i.notes?.have?.includes('仮値')&&!i.notes.have.includes('手動更新済み'))i.notes.have+='（数量を手動更新済み）';update();closeDialog();toast('数量変更を共有保存します');cf.dispatch('cf-save');return
  }
  if(a==='op-copy')return showDialog('台帳を複製','<label class="field">新しい台帳名<input id="op-copy-title" maxlength="100" value="'+esc(state.title+' コピー')+'"></label><label class="rowselect"><input id="op-copy-template" type="checkbox">テンプレートとして作成（所持数・基準日を初期化）</label><p class="smallnote">元の台帳や数量履歴は変更しません。</p>',btn('作成','op-copy-save','primary'));
  if(a==='op-archive'){if(!confirm(state.archived?'この台帳を通常利用に戻しますか？':'この台帳を保管しますか？ お知らせの対象外になります。'))return;state.archived=!state.archived;update();toast('台帳の状態を保存します')}
 }
+
+function showForecast(x){showDialog('消耗品の在庫予測','<p class="smallnote">直近30日間の使用履歴から推定します。7日以上の観測期間と3件以上の使用記録が必要です。記録されていない消費は推定できません。</p>'+x.forecast.map(r=>'<div class="panel"><strong>'+esc(r.name)+'</strong><p>現在庫 '+esc(r.have??'未確認')+' / '+(r.daily===null?'予測に必要な記録が不足':r.daily.toFixed(1)+'個/日 ・ 残り約'+r.remainingDays+'日')+'</p><p class="smallnote">観測 '+r.observedDays+'日・使用 '+r.events+'件'+(r.stockoutDate?' / 在庫切れ目安 '+esc(r.stockoutDate):'')+'</p></div>').join('')+(x.forecast.length?'':'<p>消耗品が登録されていません。</p>'))}
+function showPurchases(x){showDialog('購入実績','<div class="panel"><h3>記録済み購入金額</h3><div class="cost-total">'+yen(x.total)+'</div><p>購入履歴 '+x.events+'件 / 金額未記録 '+x.unknown+'件</p><p class="smallnote">この台帳の数量増加に対して記録した実際の購入金額です。未記録分は含まれません。</p></div>',btn('数量変更履歴','op-history','soft'))}

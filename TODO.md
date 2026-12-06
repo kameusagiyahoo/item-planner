@@ -24,3 +24,6 @@
 - [ ] Fully normalized row-level authoritative write transactions; current snapshot write envelope remains for atomic history and rollback safety. Actual iPhone/PWA/E2E validation and independent R2 still require verification.
 
 - [x] Browser E2E test for mobile review, cost edit, persistence and offline reconnect (CI execution must pass before release).
+
+- [x] V5 relational direct writes, login redesign, actual purchase cost, consumption forecast, deferred redraw in dialogs.
+- [ ] Verify production migration + backup and real iPhone, independent R2, deeper UI decomposition and external push. Forecast depends on sufficiently complete consumption records; lead-time planning not yet implemented.

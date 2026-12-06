@@ -23,7 +23,7 @@ try{
  browser=await chromium.launch({headless:true});
  const ctx=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:2});
  const page=await ctx.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());
- await page.goto(origin);await page.locator('#auth-email').fill('browser@example.com');await page.locator('#auth-password').fill('safe-password-123');await page.locator('button[data-action="cf-auth"]').click();await page.getByText('実機相当テスト',{exact:false}).first().waitFor();
+ await page.goto(origin);await page.locator('#auth-form').waitFor();assert.equal(await page.locator('[data-action="cf-setup"]').count(),0);await page.locator('[data-action="cf-password-toggle"]').click();assert.equal(await page.locator('#auth-password').getAttribute('type'),'text');await page.locator('[data-action="cf-password-toggle"]').click();await page.locator('#auth-email').fill('browser@example.com');await page.locator('#auth-password').fill('safe-password-123');await page.locator('button[data-action="cf-auth"]').click();await page.getByText('実機相当テスト',{exact:false}).first().waitFor();
  await page.locator('.mobile-list button[data-action="detail"]').first().waitFor();
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
  const click=async(a,extra='')=>page.locator('button[data-action="'+a+'"]'+extra).filter({visible:true}).first().click();
