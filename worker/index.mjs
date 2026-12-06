@@ -1,4 +1,5 @@
 import {clean} from './validation.mjs';
+import {plannerRoute,mcpRoute} from './planner-api.mjs';
 const enc=new TextEncoder(), COOKIE='__Host-item_planner_session', DAY=86400000, MAX=500000;
 const token=()=>Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,'0')).join('');
 const hash=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(s))),x=>x.toString(16).padStart(2,'0')).join('');
@@ -40,12 +41,13 @@ async function account(db,req,env,path){
 }
 export default {async fetch(req,env){
  const u=new URL(req.url),path=u.pathname;
+ if(path==='/mcp'){if(!env.DB)return fail('Database not configured',503);try{return await mcpRoute(req,env.DB,body)}catch{return fail('Agent request failed',500)}}
  if(!path.startsWith('/api/')){let res=await env.ASSETS.fetch(req);let h=new Headers(res.headers);h.set('Referrer-Policy','no-referrer');h.set('X-Content-Type-Options','nosniff');h.set('X-Frame-Options','SAMEORIGIN');return new Response(res.body,{status:res.status,headers:h})}
  if(!['GET','HEAD'].includes(req.method)&&req.headers.get('Origin')!==u.origin)return fail('Origin not allowed',403);
  if(path==='/api/health'&&req.method==='GET'){
   
   if(!env.DB)return reply({ok:false,database:'binding_missing'},503);
-  const required=['households','users','household_members','bootstrap','auth_sessions','invitations','household_ledgers','auth_limits','admin_bootstrap_invites'];
+  const required=['households','users','household_members','bootstrap','auth_sessions','invitations','household_ledgers','auth_limits','admin_bootstrap_invites','planner_ledgers','planner_versions','planner_items','planner_plans','planner_agent_tokens'];
   try{
    await env.DB.prepare('SELECT 1 AS ok').first();
    const rows=await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table'").all();
@@ -61,13 +63,7 @@ export default {async fetch(req,env){
  try{
  if(path.startsWith('/api/auth/'))return await account(db,req,env,path);
  const me=await context(db,req);if(!me)return fail('ログインしてください',401);
- if(path==='/api/ledger'){
-  if(req.method==='GET')return reply(await ledger(db,me.householdId));
-  if(req.method!=='PUT')return fail('Method not allowed',405);
-  let x=await body(req);if(!Number.isSafeInteger(x.revision)||x.revision<0)return fail('Invalid revision');let s;try{s=clean(x.state)}catch(e){return fail(e.message)}let p=JSON.stringify(s);if(enc.encode(p).length>MAX)return fail('台帳が大きすぎます',413);
-  let r=x.revision===0?await db.prepare('INSERT INTO household_ledgers(household_id,revision,payload,updated_at) VALUES(?,1,?,?) ON CONFLICT(household_id) DO NOTHING').bind(me.householdId,p,s.updated).run():await db.prepare('UPDATE household_ledgers SET revision=revision+1,payload=?,updated_at=? WHERE household_id=? AND revision=?').bind(p,s.updated,me.householdId,x.revision).run();
-  return r.meta.changes===1?reply({revision:x.revision+1,state:s,updatedAt:s.updated}):fail('他の端末で更新されました',409)
- }
+ const planned=await plannerRoute(req,db,me,body);if(planned)return planned;
  if(path==='/api/members'&&req.method==='GET'){let r=await db.prepare('SELECT u.id,u.email,m.role FROM household_members m JOIN users u ON u.id=m.user_id WHERE m.household_id=? ORDER BY m.role,u.email').bind(me.householdId).all();return reply({members:r.results})}
  if(path==='/api/invite'&&req.method==='POST'){if(me.role!=='admin')return fail('管理者のみ招待できます',403);let x=await body(req,16384),email=emailOf(x.email);if(!validEmail(email))return fail('メールアドレスが不正です');if(await db.prepare('SELECT id FROM users WHERE email=?').bind(email).first())return fail('既存アカウントです',409);let t=token(),now=Date.now();await db.batch([db.prepare('DELETE FROM invitations WHERE household_id=? AND email=? AND consumed_at IS NULL').bind(me.householdId,email),db.prepare('INSERT INTO invitations(token_hash,household_id,email,expires_at) VALUES(?,?,?,?)').bind(await hash(t),me.householdId,email,now+7*DAY)]);return reply({link:u.origin+'/#invite='+t,expiresAt:now+7*DAY})}
  if(path==='/api/members/remove'&&req.method==='POST'){if(me.role!=='admin')return fail('管理者のみ変更できます',403);let x=await body(req,16384);if(typeof x.id!=='string'||x.id===me.userId)return fail('管理者は削除できません');let r=await db.prepare("DELETE FROM household_members WHERE household_id=? AND user_id=? AND role='member'").bind(me.householdId,x.id).run();return r.meta.changes?reply({ok:true}):fail('対象が見つかりません',404)}
