@@ -1,11 +1,11 @@
 import fs from 'node:fs';
 const read=p=>fs.readFileSync(p,'utf8');
 const domain=read('worker/model.mjs').replace(/^export /gm,'')+'\n'+read('worker/validation.mjs').replace(/^import .*?;\n/gm,'').replace(/^export /gm,'');
-const code=[domain,read('app/ui.js'),read('app/operations.js'),read('app/drive.js'),read('app/session.js')].join('\n');
+const code=[domain,read('app/ui.js'),read('app/operations.js'),read('app/costs.js'),read('app/drive.js'),read('app/session.js')].join('\n');
 new Function(code);
 const template=read('app/template.html');
 if(!template.includes('/* APP_BUNDLE */'))throw Error('Template marker missing');
 fs.mkdirSync('dist',{recursive:true});
 fs.writeFileSync('dist/index.html',template.replace('/* APP_BUNDLE */',()=>code));
-for(const file of ['manifest.webmanifest','icon.svg'])fs.copyFileSync('app/'+file,'dist/'+file);
+for(const file of ['manifest.webmanifest','icon.svg','sw.js'])fs.copyFileSync('app/'+file,'dist/'+file);
 console.log('Generated dist/index.html');

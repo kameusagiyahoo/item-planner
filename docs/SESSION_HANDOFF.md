@@ -14,3 +14,6 @@
 0001〜0004 は履歴として保持。0003は household_ledgers を planner_ledgers にコピーし旧書き込みを引き継ぐトリガーを作成、0004は日次バックアップ・数量履歴を追加。現行APIには旧テーブルへの実行時依存なし。旧テーブルやトリガーの本番廃止は未実施。確認SQLは scripts/check-legacy-retirement.sql。実運用データの確認なしに削除しない。
 
 旧ルートHTML、旧Cloudflareコード、旧ビルドモジュール、旧デプロイワークフローはmainから除去。GitHubの履歴は保持。管理画面側のPages停止、Private化、不要ブランチ削除、本番DB廃止は別途実施。現行版のデプロイ・iPhone実機確認は別途必要。
+
+## V4
+0005 adds relational ledger metadata, ordered periods/items/plans/goals and goal membership/dependency relations. Current read API and backup queries use planner_current_state, which reconstructs JSON from relational columns in one statement. Writes remain atomic revision-checked snapshots with SQL triggers projecting rows; do not describe this as complete removal of snapshot authority. Existing snapshots/history remain. Fee metadata is optional; old PATCH upserts omitting unitPrice preserve the base value. Budget calculations allocate future shortages by purchase-period order, reusable maximum vs consumable cumulative. Public PWA shell cached network-first; no private API cache or offline authentication.

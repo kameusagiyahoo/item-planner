@@ -19,3 +19,6 @@
 - [ ] 正本のSQL正規化、より細かい競合解決、保守・セキュリティ検証。
 - [ ] Driveの本番OAuth・自動出力動作確認。
 - [ ] AI/MCPの直接接続・家計簿連携は保留。ユーザーの指示があるまで拡張しない。
+
+- [x] V4: relational read schema, optional budget/price forecast, compact navigation, public shell caching and automated cost/relational tests.
+- [ ] Fully normalized row-level authoritative write transactions; current snapshot write envelope remains for atomic history and rollback safety. Actual iPhone/PWA/E2E validation and independent R2 still require verification.

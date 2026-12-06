@@ -112,3 +112,15 @@ test('current runtime does not require retired ledger table',async()=>{
  assert.equal((await call('/api/ledger','PATCH',{revision:x.revision,delta:deltaLedger(x.state,changed)},cookie)).status,200);
  assert.equal((await (await call('/api/ledger','GET',undefined,cookie)).json()).state.items[0].have,7);
 });
+
+test('relational tables reconstruct state and retain price through edits and restore',async()=>{
+ const {call,sqlite,adminInvite}=fixture();let r=await call('/api/auth/setup','POST',{email:'budget@example.com',password:'safe-password-123',invite:adminInvite});const cookie=authCookie(r);
+ let s=clean({...state,budgetEnabled:true,budget:5000,baseDate:'2026-12-01',periodRanges:{今:{start:0,end:10}},groups:[{id:'g',name:'準備',planIds:['p'],requires:[],note:'補足'}],items:[{...state.items[0],unitPrice:200}]});
+ r=await call('/api/ledger','PUT',{revision:0,state:s},cookie);assert.equal(r.status,200);let result=await r.json();
+ let actual=(await (await call('/api/ledger','GET',undefined,cookie)).json()).state;assert.deepEqual(actual,result.state);
+ assert.equal(sqlite.prepare('SELECT unit_price FROM planner_item_rows').get().unit_price,200);
+ assert.equal(sqlite.prepare('SELECT count(*) n FROM planner_goal_plan_rows').get().n,1);
+ let changed=structuredClone(actual);changed.items[0].have=4;let delta=deltaLedger(actual,changed);delete delta.items.upsert[0].unitPrice;
+ r=await call('/api/ledger','PATCH',{revision:result.revision,delta},cookie);assert.equal(r.status,200);actual=(await r.json()).state;assert.equal(actual.items[0].unitPrice,200);
+ assert.equal(sqlite.prepare('SELECT have FROM planner_item_rows').get().have,4);
+});

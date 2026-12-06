@@ -8,3 +8,5 @@
 - Authenticate and authorize every private API by household membership. No credentials or private records in Git. Preserve one-time administrator invitations, secure session cookies and family account management.
 - AI/MCP development is paused. Preserve existing read-only tools and confirmed proposal mechanism, but prioritize standalone ledger features. Drive is an optional output, not the database.
 - Read README.md, TODO.md, docs/SESSION_HANDOFF.md and docs/USAGE.md. Verify actual device/deployment behavior before claiming success.
+
+- V4 relational read tables are populated atomically by triggers from the revision-checked write envelope; do not bypass the atomic snapshot/history writer. Cost forecast must not double-count reusable items; unknown prices/quantities are explicit. Service worker caches only public shell assets, never private API responses.
