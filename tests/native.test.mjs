@@ -54,6 +54,9 @@ test('accounts, CSRF, invitations, sessions, recovery and atomic revision',async
  let members=(await (await call('/api/members','GET',undefined,admin)).json()).members;let id=members.find(x=>x.email==='family@example.com').id;
  assert.equal((await call('/api/members/remove','POST',{id},admin)).status,200);
  assert.equal((await call('/api/ledger','GET',undefined,member)).status,401);
+ r=await call('/api/invite','POST',{email:'family@example.com'},admin);assert.equal(r.status,200);let reInvite=(await r.json()).link.split('#invite=')[1];
+ r=await call('/api/auth/register','POST',{email:'family@example.com',password:'safe-password-123',invite:reInvite});assert.equal(r.status,200);let rejoined=authCookie(r);
+ assert.equal((await call('/api/ledger','GET',undefined,rejoined)).status,200);assert.equal((await call('/api/ledger','GET',undefined,member)).status,401);
  assert.equal((await call('/api/auth/login','POST',{email:'admin@example.com',password:'bad-password-123'})).status,401);
  r=await call('/api/auth/recover','POST',{email:'admin@example.com',password:'new-password-123',recovery});assert.equal(r.status,200);assert.notEqual((await r.json()).recovery,recovery);
  assert.equal((await call('/api/ledger','GET',undefined,admin)).status,401);let fresh=authCookie(r);
