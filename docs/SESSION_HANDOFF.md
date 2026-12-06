@@ -17,3 +17,5 @@
 
 ## V4
 0005 adds relational ledger metadata, ordered periods/items/plans/goals and goal membership/dependency relations. Current read API and backup queries use planner_current_state, which reconstructs JSON from relational columns in one statement. Writes remain atomic revision-checked snapshots with SQL triggers projecting rows; do not describe this as complete removal of snapshot authority. Existing snapshots/history remain. Fee metadata is optional; old PATCH upserts omitting unitPrice preserve the base value. Budget calculations allocate future shortages by purchase-period order, reusable maximum vs consumable cumulative. Public PWA shell cached network-first; no private API cache or offline authentication.
+
+Browser E2E: npm run test:e2e, Playwright Chromium and isolated in-memory SQLite via local HTTP server using actual Worker code. CI installs Chromium. No production data accessed. iPhone Safari/PWA real-device verification remains separate.

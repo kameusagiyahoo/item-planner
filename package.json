@@ -8,9 +8,11 @@
     "validate": "npm run build && node --test tests/*.test.mjs",
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
     "deploy:cloudflare": "npm run build && wrangler d1 migrations apply DB --remote && wrangler deploy",
-    "context": "node scripts/context.mjs"
+    "context": "node scripts/context.mjs",
+    "test:e2e": "node tests/browser.e2e.mjs"
   },
   "devDependencies": {
-    "wrangler": "^4.0.0"
+    "wrangler": "^4.0.0",
+    "playwright": "1.56.1"
   }
 }

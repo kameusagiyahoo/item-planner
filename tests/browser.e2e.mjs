@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {readFileSync} from 'node:fs';
+import {DatabaseSync} from 'node:sqlite';
+import {chromium} from 'playwright';
+import worker from '../worker/index.mjs';
+const sqlite=new DatabaseSync(':memory:');
+for(const f of ['0001_native_accounts.sql','0002_admin_invitation.sql','0003_ledger_v2.sql','0004_daily_operations.sql','0005_relational_read.sql'])sqlite.exec(readFileSync('drizzle/'+f,'utf8'));
+const DB={prepare(sql){let args=[];return {bind(...v){args=v;return this},async first(){return sqlite.prepare(sql).get(...args)||null},async all(){return {results:sqlite.prepare(sql).all(...args)}},async run(){return {meta:{changes:Number(sqlite.prepare(sql).run(...args).changes)}}}}},async batch(stmts){sqlite.exec('BEGIN');try{let a=[];for(const s of stmts)a.push(await s.run());sqlite.exec('COMMIT');return a}catch(e){sqlite.exec('ROLLBACK');throw e}}};
+const files={'/':'index.html','/manifest.webmanifest':'manifest.webmanifest','/icon.svg':'icon.svg','/sw.js':'sw.js'};
+const types={'/':'text/html; charset=utf-8','/manifest.webmanifest':'application/manifest+json','/icon.svg':'image/svg+xml','/sw.js':'text/javascript'};
+const env={DB,ASSETS:{async fetch(req){let p=new URL(req.url).pathname;return files[p]?new Response(readFileSync('dist/'+files[p]),{headers:{'Content-Type':types[p]}}):new Response('not found',{status:404})}}};
+let origin,server=createServer(async(req,res)=>{try{let chunks=[];for await(const b of req)chunks.push(b);let r=await worker.fetch(new Request(origin+req.url,{method:req.method,headers:req.headers,...(!['GET','HEAD'].includes(req.method)?{body:Buffer.concat(chunks)}:{})}),env);res.writeHead(r.status,Object.fromEntries(r.headers));res.end(Buffer.from(await r.arrayBuffer()))}catch(e){res.writeHead(500);res.end(String(e))}});
+await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));origin='http://127.0.0.1:'+server.address().port;
+const invite=sqlite.prepare(readFileSync('scripts/issue-admin-invitation.sql','utf8')).get().token;
+const call=(path,method,data,cookie='')=>worker.fetch(new Request(origin+path,{method,headers:{Origin:origin,Cookie:cookie,'Content-Type':'application/json'},...(data?{body:JSON.stringify(data)}:{})}),env);
+let auth=await call('/api/auth/setup','POST',{email:'browser@example.com',password:'safe-password-123',invite});assert.equal(auth.status,201);
+const cookie=auth.headers.get('Set-Cookie').split(';')[0];
+const s={version:1,title:'実機相当テスト',periods:['今','次'],current:'今',items:[{id:'a',name:'ガーゼ',category:'衣類',have:1,memo:'',notes:{},unitPrice:200}],plans:[{id:'p',itemId:'a',need:5,buy:'今',use:'今',notes:{}}],budgetEnabled:true,budget:3000,groups:[]};
+assert.equal((await call('/api/ledger','PUT',{revision:0,state:s},cookie)).status,200);
+let browser;
+try{
+ browser=await chromium.launch({headless:true});
+ const ctx=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:2});
+ const [name,value]=cookie.split('=');await ctx.addCookies([{name,value,url:origin,httpOnly:true,sameSite:'Strict'}]);
+ const page=await ctx.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());
+ await page.goto(origin);await page.getByText('実機相当テスト',{exact:false}).first().waitFor();
+ await page.locator('.mobile-list button[data-action="detail"]').first().waitFor();
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
+ const click=async(a,extra='')=>page.locator('button[data-action="'+a+'"]'+extra).filter({visible:true}).first().click();
+ // Mobile quick review: change actual on-hand quantity, close, await server commit.
+ await click('mobile-review');await click('op-review-start','[data-field="have"]');await page.locator('#op-review-value').fill('2');await click('op-review-save');await click('close');
+ await page.waitForFunction(()=>document.querySelector('#cf-status')?.textContent==='共有保存済み');
+ let live=await (await call('/api/ledger','GET',null,cookie)).json();assert.equal(live.state.items[0].have,2);
+ await click('nav-more');await click('tab','[data-tab="cost"]');await page.getByText('購入費用の見込み').waitFor();assert.equal(await page.locator('.cost-total').innerText(),'600円');
+ await click('cost-prices');await page.locator('[data-price-item="a"]').fill('300');await click('cost-prices-save');
+ await page.waitForFunction(()=>document.querySelector('#cf-status')?.textContent==='共有保存済み');assert.equal(await page.locator('.cost-total').innerText(),'900円');
+ await page.reload();await page.locator('.mobile-list button[data-action="detail"]').first().waitFor();await click('detail','[data-id="p"]');
+ assert.equal(await page.locator('#detail-price').inputValue(),'300');await click('close');
+ // Existing open page may edit offline, then reconcile via local draft and online event.
+ await ctx.setOffline(true);await click('mobile-review');await click('op-review-start','[data-field="have"]');await page.locator('#op-review-value').fill('3');await click('op-review-save');await click('close');
+ assert.equal(await page.evaluate(()=>Object.keys(localStorage).some(k=>k.includes('-draft-'))),true);
+ await ctx.setOffline(false);await page.waitForFunction(()=>document.querySelector('#cf-status')?.textContent==='共有保存済み');
+ live=await (await call('/api/ledger','GET',null,cookie)).json();assert.equal(live.state.items[0].have,3);assert.equal(live.state.items[0].unitPrice,300);
+ assert.deepEqual(errors,[]);
+ await ctx.close();console.log('Browser E2E passed: mobile review, cost, persistence, offline edit and reconnection');
+}finally{await browser?.close();await new Promise(resolve=>server.close(resolve));sqlite.close()}

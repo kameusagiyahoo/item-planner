@@ -19,3 +19,9 @@ jobs:
         run: |
           node --check worker/index.mjs
           npm run validate
+      - name: Install browser test dependencies
+        run: |
+          npm install --no-audit --no-fund --package-lock=false
+          npx playwright install --with-deps chromium
+      - name: Browser end-to-end tests
+        run: npm run test:e2e

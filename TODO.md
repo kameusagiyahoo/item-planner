@@ -22,3 +22,5 @@
 
 - [x] V4: relational read schema, optional budget/price forecast, compact navigation, public shell caching and automated cost/relational tests.
 - [ ] Fully normalized row-level authoritative write transactions; current snapshot write envelope remains for atomic history and rollback safety. Actual iPhone/PWA/E2E validation and independent R2 still require verification.
+
+- [x] Browser E2E test for mobile review, cost edit, persistence and offline reconnect (CI execution must pass before release).
