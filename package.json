@@ -1,0 +1,16 @@
+{
+  "name": "item-planner",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "validate": "npm run build && node --test tests/*.test.mjs",
+    "db:migrate:local": "wrangler d1 migrations apply DB --local",
+    "deploy:cloudflare": "npm run build && wrangler d1 migrations apply DB --remote && wrangler deploy",
+    "context": "node scripts/context.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}
