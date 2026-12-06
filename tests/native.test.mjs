@@ -8,7 +8,7 @@ import {deltaLedger,goalStatus,reminders} from '../worker/model.mjs';
 import {dailyBackup} from '../worker/operations.mjs';
 const state={version:1,title:'台帳',periods:['今'],current:'今',items:[{id:'a',name:'ガーゼ',category:'衣類',have:1,memo:'',notes:{}}],plans:[{id:'p',itemId:'a',need:2,buy:'今',use:'今',notes:{need:'予備'}}]};
 function fixture(){
- const sqlite=new DatabaseSync(':memory:');sqlite.exec(readFileSync('drizzle/0001_native_accounts.sql','utf8'));sqlite.exec(readFileSync('drizzle/0002_admin_invitation.sql','utf8'));sqlite.exec(readFileSync('drizzle/0003_ledger_v2.sql','utf8'));sqlite.exec(readFileSync('drizzle/0004_daily_operations.sql','utf8'));sqlite.exec(readFileSync('drizzle/0005_relational_read.sql','utf8'));
+ const sqlite=new DatabaseSync(':memory:');sqlite.exec(readFileSync('drizzle/0001_native_accounts.sql','utf8'));sqlite.exec(readFileSync('drizzle/0002_admin_invitation.sql','utf8'));sqlite.exec(readFileSync('drizzle/0003_ledger_v2.sql','utf8'));sqlite.exec(readFileSync('drizzle/0004_daily_operations.sql','utf8'));sqlite.exec(readFileSync('drizzle/0005_relational_read.sql','utf8'));sqlite.exec(readFileSync('drizzle/0006_relational_write.sql','utf8'));
  const DB={prepare(sql){let args=[];return {bind(...v){args=v;return this},async first(){return sqlite.prepare(sql).get(...args)||null},async all(){return {results:sqlite.prepare(sql).all(...args)}},async run(){let r=sqlite.prepare(sql).run(...args);return {meta:{changes:Number(r.changes)}}}}},async batch(stmts){sqlite.exec('BEGIN');try{let results=[];for(const s of stmts)results.push(await s.run());sqlite.exec('COMMIT');return results}catch(e){sqlite.exec('ROLLBACK');throw e}}};
  const origin='https://item-planner.example.workers.dev',env={DB};const adminInvite=sqlite.prepare(readFileSync('scripts/issue-admin-invitation.sql','utf8')).get().token;
  const call=(path,method='GET',data,cookie='',override=origin)=>worker.fetch(new Request(origin+path,{method,headers:{Origin:override,'CF-Connecting-IP':'192.0.2.1',Cookie:cookie,...(data?{'Content-Type':'application/json'}:{})},...(data?{body:JSON.stringify(data)}:{})}),env);
@@ -42,7 +42,7 @@ test('accounts, CSRF, invitations, sessions, recovery and atomic revision',async
  assert.equal((await call('/api/ledger','PUT',{revision:1,state:a,strict:true},admin)).status,409);
  let history=await (await call('/api/history','GET',undefined,admin)).json();assert.equal(history.versions.length,3);
  assert.equal((await (await call('/api/history/version?revision=1','GET',undefined,admin)).json()).state.items[0].have,1);
- assert.equal(sqlite.prepare('SELECT count(*) AS n FROM planner_items').get().n,1);
+ assert.equal(sqlite.prepare('SELECT count(*) AS n FROM planner_item_rows').get().n,1);
  let newLedger=await (await call('/api/ledgers','POST',{title:'旅行準備'},admin)).json();assert.ok(newLedger.id);assert.equal((await (await call('/api/ledger?id='+newLedger.id,'GET',undefined,admin)).json()).state.title,'旅行準備');
  assert.equal((await call('/api/agent/tokens','POST',{label:'test'},member)).status,403);
  let agent=await (await call('/api/agent/tokens','POST',{label:'test'},admin)).json();assert.equal(agent.token.length,64);
@@ -106,7 +106,7 @@ test('current runtime does not require retired ledger table',async()=>{
  const cookie=authCookie(r);assert.equal((await call('/api/ledger','PUT',{revision:0,state},cookie)).status,200);
  // Isolated in-memory fixture only. Never execute this against production.
  sqlite.exec('DROP TABLE household_ledgers');
- const health=await (await call('/api/health')).json();assert.equal(health.database,'ready');assert.equal(health.appVersion,'4.0.0');
+ const health=await (await call('/api/health')).json();assert.equal(health.database,'ready');assert.equal(health.appVersion,'5.0.0');
  const x=await (await call('/api/ledger','GET',undefined,cookie)).json();assert.equal(x.state.items[0].name,'ガーゼ');
  const changed=structuredClone(x.state);changed.items[0].have=7;
  assert.equal((await call('/api/ledger','PATCH',{revision:x.revision,delta:deltaLedger(x.state,changed)},cookie)).status,200);

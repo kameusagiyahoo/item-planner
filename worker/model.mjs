@@ -55,7 +55,7 @@ export function applyDelta(base,delta){
 export const MOVEMENT_REASONS=['purchase','use','discard','adjust','inventory','gift'];
 export function normalizeMovement(x){
  if(!x||typeof x.id!=='string'||!x.id||x.id.length>100||!MOVEMENT_REASONS.includes(x.reason))return null;
- return {id:x.id,reason:x.reason,note:typeof x.note==='string'?x.note.slice(0,500):''};
+ return {id:x.id,reason:x.reason,note:typeof x.note==='string'?x.note.slice(0,500):'',...(x.reason==='purchase'&&money(x.amount)!==null?{amount:money(x.amount)}:{})};
 }
 export function normalizeGroups(s,plans){
  const valid=new Set(plans.map(p=>p.id)),ids=new Set(),groups=[];
@@ -114,4 +114,16 @@ export function costForecast(s,planIds=null,day){
  }
  const total=rows.reduce((a,r)=>a+(r.amount??0),0);
  return {rows,total:Number.isSafeInteger(total)?total:null,unknown:rows.filter(r=>r.amount===null).length};
+}
+
+export function consumptionForecast(s,movements,now=Date.now()){
+ const start=now-30*86400000, by=new Map();
+ for(const m of movements){let t=Date.parse(m.createdAt);if(!Number.isFinite(t)||t<start||t>now)continue;let list=by.get(m.itemId)||[];list.push({...m,t});by.set(m.itemId,list)}
+ return s.items.filter(i=>i.kind==='consumable').map(i=>{
+  const rows=by.get(i.id)||[],uses=rows.filter(m=>m.reason==='use'&&m.beforeQty!=null&&m.afterQty!=null&&m.beforeQty>m.afterQty);
+  const days=rows.length?Math.max(1,(now-Math.min(...rows.map(m=>m.t)))/86400000):0;
+  const used=uses.reduce((a,m)=>a+m.beforeQty-m.afterQty,0),valid=uses.length>=3&&days>=7&&i.have!==null&&used>0;
+  const daily=valid?used/days:null,remainingDays=valid?Math.floor(i.have/daily):null;
+  return {itemId:i.id,name:i.name,have:i.have,daily,remainingDays,observedDays:Math.floor(days),events:uses.length,stockoutDate:remainingDays!==null?new Date(now+remainingDays*86400000).toISOString().slice(0,10):null}
+ }).sort((a,b)=>(a.remainingDays??Infinity)-(b.remainingDays??Infinity))
 }

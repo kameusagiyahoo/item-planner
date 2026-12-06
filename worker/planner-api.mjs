@@ -1,4 +1,5 @@
 import {clean} from './validation.mjs';
+import {writeLedger} from './repository.mjs';
 import {mergeLedger,assess,activePeriods,applyDelta,copyLedger} from './model.mjs';
 const encoder=new TextEncoder(),MAX=500000;
 const resp=(x,status=200)=>new Response(JSON.stringify(x),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
@@ -19,7 +20,7 @@ export async function plannerRoute(req,db,me,body){
   if((await list(db,h)).length>=30)return err('台帳は30件まで作成できます');
   let source=null;if(x.sourceId!==undefined){if(!idOK(x.sourceId))return err('コピー元が不正です');source=(await get(db,h,x.sourceId))?.state;if(!source)return err('コピー元が見つかりません',404)}
   let s=clean(source?copyLedger(source,title,x.template===true):{version:1,title,periods:[],current:'',items:[],plans:[]}),newId=crypto.randomUUID();
-  await db.prepare('INSERT INTO planner_ledgers(household_id,ledger_id,revision,payload,updated_at,updated_by) VALUES(?,?,1,?,?,?)').bind(h,newId,JSON.stringify(s),s.updated,me.userId).run();
+  if(!await writeLedger(db,h,newId,0,s,me.userId))return err('台帳作成が競合しました',409);
   return resp({id:newId,revision:1,state:s,updatedAt:s.updated},201)
  }
  if(path==='/api/ledger'&&req.method==='GET'){let x=await get(db,h,id);return x?resp(x):err('台帳が見つかりません',404)}
@@ -45,7 +46,7 @@ export async function plannerRoute(req,db,me,body){
    }
    if(current.state){const old=new Map(current.state.items.map(i=>[i.id,i]));for(const i of next.items){const prev=old.get(i.id);if(prev&&i.have!==prev.have){if(x.strict===true||i.movement?.id===prev.movement?.id||!i.movement)i.movement={id:crypto.randomUUID(),reason:'adjust',note:x.strict===true?'台帳の置換・復元':''}}else if(prev)i.movement=prev.movement;else i.movement=null}}
    let payload=JSON.stringify(next);if(encoder.encode(payload).length>MAX)return err('台帳が大きすぎます',413);
-   let r=current.revision===0?await db.prepare('INSERT INTO planner_ledgers(household_id,ledger_id,revision,payload,updated_at,updated_by) VALUES(?,?,1,?,?,?) ON CONFLICT(household_id,ledger_id) DO NOTHING RETURNING revision').bind(h,id,payload,next.updated,me.userId).first():await db.prepare('UPDATE planner_ledgers SET revision=revision+1,payload=?,updated_at=?,updated_by=? WHERE household_id=? AND ledger_id=? AND revision=? RETURNING revision').bind(payload,next.updated,me.userId,h,id,current.revision).first();
+   let r=await writeLedger(db,h,id,current.revision,next,me.userId);
    if(r?.revision===current.revision+1)return resp({revision:current.revision+1,state:next,updatedAt:next.updated,merged})
   }return err('同時更新が集中しています。再試行してください',409)
  }
