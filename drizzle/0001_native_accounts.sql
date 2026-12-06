@@ -1,0 +1,11 @@
+PRAGMA foreign_keys=ON;
+CREATE TABLE IF NOT EXISTS households (id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL, salt TEXT NOT NULL, recovery_hash TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS household_members (household_id TEXT NOT NULL REFERENCES households(id), user_id TEXT NOT NULL UNIQUE REFERENCES users(id), role TEXT NOT NULL CHECK(role IN ('admin','member')), PRIMARY KEY(household_id,user_id));
+CREATE TABLE IF NOT EXISTS bootstrap (id INTEGER PRIMARY KEY CHECK(id=1), household_id TEXT NOT NULL REFERENCES households(id));
+CREATE TABLE IF NOT EXISTS auth_sessions (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS auth_sessions_user ON auth_sessions(user_id);
+CREATE TABLE IF NOT EXISTS invitations (token_hash TEXT PRIMARY KEY, household_id TEXT NOT NULL REFERENCES households(id), email TEXT NOT NULL, expires_at INTEGER NOT NULL, consumed_at INTEGER);
+CREATE TABLE IF NOT EXISTS household_ledgers (household_id TEXT PRIMARY KEY REFERENCES households(id), revision INTEGER NOT NULL CHECK(revision>=1), payload TEXT NOT NULL CHECK(json_valid(payload)), updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS auth_limits (key TEXT PRIMARY KEY, window_start INTEGER NOT NULL, attempts INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS auth_limits_window ON auth_limits(window_start);
