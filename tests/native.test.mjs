@@ -46,8 +46,9 @@ test('accounts, CSRF, invitations, sessions, recovery and atomic revision',async
  let agent=await (await call('/api/agent/tokens','POST',{label:'test'},admin)).json();assert.equal(agent.token.length,64);
  let agentCall=async(params,token=agent.token)=>worker.fetch(new Request('https://item-planner.example.workers.dev/mcp',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,...params})}),env);
  assert.equal((await agentCall({method:'tools/list'},'0'.repeat(64))).status,401);
- let tools=await (await agentCall({method:'tools/list'})).json();assert.equal(tools.result.tools.length,2);
+ let tools=await (await agentCall({method:'tools/list'})).json();assert.equal(tools.result.tools.length,3);
  let sr=await (await agentCall({method:'tools/call',params:{name:'search_items',arguments:{ledgerId:'main'}}})).json();assert.equal(JSON.parse(sr.result.content[0].text).rows[0].所持数,3);
+ let proposal=await (await agentCall({method:'tools/call',params:{name:'prepare_quantity_changes',arguments:{ledgerId:'main',changes:[{id:'a',field:'have',value:9}]}}})).json();let change=JSON.parse(proposal.result.content[0].text);assert.equal(change.changes[0].before,3);assert.equal(change.changes[0].value,9);assert.equal((await (await call('/api/ledger','GET',undefined,admin)).json()).state.items[0].have,3);
  let tokens=(await (await call('/api/agent/tokens','GET',undefined,admin)).json()).tokens;
  assert.equal((await call('/api/agent/revoke','POST',{id:tokens[0].id},admin)).status,200);
  assert.equal((await agentCall({method:'tools/list'})).status,401);

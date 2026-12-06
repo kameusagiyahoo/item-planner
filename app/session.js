@@ -29,7 +29,7 @@ function nativeModule(){
  function remove(id){if(!confirm('このメンバーの共有アクセスを解除しますか？'))return;run(async()=>{await api('members/remove','POST',{id});closeDialog();toast('メンバーを削除しました')})}
  if(!readonly){setTimeout(()=>run(load),0);setInterval(()=>{if(me&&!busy&&!dialog.open&&!conflict&&!focused()){if(dirty())schedule();else run(()=>refresh(),{quiet:true})}},20000)}
  if(!readonly){window.addEventListener('online',()=>{if(me&&!conflict&&dirty())schedule()});document.addEventListener('visibilitychange',()=>{if(!document.hidden&&me&&!conflict&&!busy){if(dirty())schedule();else if(!focused()&&!dialog.open)run(()=>refresh(),{quiet:true})}})}
- return {gate,panel,dispatch,extra,remove,enabled,status,schedule,fresh,saveDraft,markStrict,ledgerId:()=>ledgerId};
+ return {gate,panel,dispatch,extra,remove,enabled,status,schedule,fresh,saveDraft,markStrict,ledgerId:()=>ledgerId,revision:()=>rev,isDirty:dirty};
 }
 
 const cf=nativeModule();

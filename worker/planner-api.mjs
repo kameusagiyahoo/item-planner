@@ -65,7 +65,8 @@ export async function plannerRoute(req,db,me,body){
 }
 const tools=[
  {name:'list_ledgers',description:'家族の共有台帳一覧を取得（読み取り専用）',inputSchema:{type:'object',properties:{},additionalProperties:false},annotations:{readOnlyHint:true}},
- {name:'search_items',description:'台帳の最新の物品・必要数・所持数・時期・補足を取得。nullは未確認。検索語・時期・状態で絞り込み可能。',inputSchema:{type:'object',properties:{ledgerId:{type:'string',default:'main'},query:{type:'string'},period:{type:'string'},status:{type:'string',enum:['all','short','unknown','enough']},offset:{type:'integer',minimum:0},limit:{type:'integer',minimum:1,maximum:100}},additionalProperties:false},annotations:{readOnlyHint:true}}
+ {name:'search_items',description:'台帳の最新の物品・必要数・所持数・時期・補足を取得。nullは未確認。検索語・時期・状態で絞り込み可能。',inputSchema:{type:'object',properties:{ledgerId:{type:'string',default:'main'},query:{type:'string'},period:{type:'string'},status:{type:'string',enum:['all','short','unknown','enough']},offset:{type:'integer',minimum:0},limit:{type:'integer',minimum:1,maximum:100}},additionalProperties:false},annotations:{readOnlyHint:true}},
+ {name:'prepare_quantity_changes',description:'数量の変更案JSONを生成する。台帳には書き込まない。検索で得たitemId/planIdを指定し、利用者がアプリのAI変更案画面で内容を確認してから保存する。',inputSchema:{type:'object',required:['ledgerId','changes'],properties:{ledgerId:{type:'string'},changes:{type:'array',minItems:1,maxItems:50,items:{type:'object',required:['id','field','value'],properties:{id:{type:'string'},field:{type:'string',enum:['have','need']},value:{type:['integer','null'],minimum:0}},additionalProperties:false}}},additionalProperties:false},annotations:{readOnlyHint:true}}
 ];
 export async function mcpRoute(req,db,body){
  const origin=req.headers.get('Origin');if(origin&&origin!==new URL(req.url).origin)return err('Origin not allowed',403);
@@ -88,6 +89,15 @@ export async function mcpRoute(req,db,body){
   let current=await get(db,me.householdId,id);if(!current)return answer(null,{code:-32602,message:'Ledger not found'});
   if(!current.state)result={ledgerId:id,rows:[],total:0};
   else{let p=project(current.state,id),q=String(a.query||'').toLowerCase(),rows=p.rows.filter(r=>(!q||JSON.stringify(r).toLowerCase().includes(q))&&(!a.period||r.購入時期===a.period||r.使用時期===a.period)&&(!a.status||a.status==='all'||(a.status==='unknown'?r.結果.startsWith('要確認'):a.status==='short'?r.結果.startsWith('不足'):a.status==='enough'?/^(充足|余剰)/.test(r.結果):false))),offset=Math.max(0,Math.min(100000,Math.floor(Number(a.offset)||0))),limit=Math.max(1,Math.min(100,Math.floor(Number(a.limit)||30)));result={...p,total:rows.length,offset,rows:rows.slice(offset,offset+limit),nextOffset:offset+limit<rows.length?offset+limit:null,revision:current.revision}}
+ }else if(name==='prepare_quantity_changes'){
+  let id=a.ledgerId;if(!idOK(id)||!Array.isArray(a.changes)||!a.changes.length||a.changes.length>50)return answer(null,{code:-32602,message:'Invalid changes'});
+  let current=await get(db,me.householdId,id);if(!current?.state)return answer(null,{code:-32602,message:'Ledger not found'});
+  let seen=new Set(),changes=[];for(const c of a.changes){
+   if(!c||typeof c.id!=='string'||!['have','need'].includes(c.field)||!(c.value===null||Number.isSafeInteger(c.value)&&c.value>=0)||seen.has(c.field+':'+c.id))return answer(null,{code:-32602,message:'Invalid or duplicate quantity change'});
+   let target=c.field==='have'?current.state.items.find(i=>i.id===c.id):current.state.plans.find(p=>p.id===c.id);if(!target)return answer(null,{code:-32602,message:'Item or plan not found'});
+   seen.add(c.field+':'+c.id);let item=c.field==='have'?target:current.state.items.find(i=>i.id===target.itemId);changes.push({id:c.id,field:c.field,before:target[c.field],value:c.value,name:item.name,period:c.field==='need'?target.use:''})
+  }
+  result={format:'item-planner-quantity-proposal-v1',ledgerId:id,revision:current.revision,title:current.state.title,changes};
  }else return answer(null,{code:-32602,message:'Unknown tool'});
  return answer({content:[{type:'text',text:JSON.stringify(result)}],isError:false})
 }
