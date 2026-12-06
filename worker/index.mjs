@@ -17,7 +17,7 @@ async function context(db,req){let t=cookieToken(req);if(!/^[0-9a-f]{64}$/.test(
 async function session(db,userId){let t=token();await db.batch([db.prepare('DELETE FROM auth_sessions WHERE expires_at<=?').bind(Date.now()),db.prepare('INSERT INTO auth_sessions(token_hash,user_id,expires_at) VALUES(?,?,?)').bind(await hash(t),userId,Date.now()+7*DAY)]);return cookie(t)}
 async function ledger(db,h){let r=await db.prepare('SELECT revision,payload,updated_at FROM household_ledgers WHERE household_id=?').bind(h).first();return r?{revision:r.revision,state:JSON.parse(r.payload),updatedAt:r.updated_at}:{revision:0,state:null,updatedAt:null}}
 async function account(db,req,env,path){
- if(path==='/api/auth/status'&&req.method==='GET'){let b=await db.prepare('SELECT id FROM bootstrap WHERE id=1').first();return reply({user:await context(db,req),initialized:!!b})}
+ if(path==='/api/auth/status'&&req.method==='GET'){let b;try{b=await db.prepare('SELECT id FROM bootstrap WHERE id=1').first()}catch(e){const message=String(e?.message||e);console.error('D1 auth status failed',message.slice(0,300));return reply({error:/no such table/i.test(message)?'D1の初期テーブルが未作成です。マイグレーションを実行してください。':'D1の読み取りに失敗しました。Cloudflareのログを確認してください。',code:/no such table/i.test(message)?'MIGRATION_REQUIRED':'D1_QUERY_FAILED'},503)}return reply({user:await context(db,req),initialized:!!b})}
  if(req.method!=='POST')return fail('Method not allowed',405);
  if(path==='/api/auth/logout'){let t=cookieToken(req);if(t)await db.prepare('DELETE FROM auth_sessions WHERE token_hash=?').bind(await hash(t)).run();return reply({ok:true},200,{'Set-Cookie':cookie('')})}
  let x=await body(req,16384),email=emailOf(x.email),p=x.password;if(!validEmail(email)||!validPass(p))return fail('メールアドレス・12〜128文字のパスワードを確認してください');
@@ -42,7 +42,18 @@ export default {async fetch(req,env){
  const u=new URL(req.url),path=u.pathname;
  if(!path.startsWith('/api/')){let res=await env.ASSETS.fetch(req);let h=new Headers(res.headers);h.set('Referrer-Policy','no-referrer');h.set('X-Content-Type-Options','nosniff');h.set('X-Frame-Options','SAMEORIGIN');return new Response(res.body,{status:res.status,headers:h})}
  if(!['GET','HEAD'].includes(req.method)&&req.headers.get('Origin')!==u.origin)return fail('Origin not allowed',403);
- if(path==='/api/health'&&req.method==='GET')return reply({ok:true,configured:!!env.DB});
+ if(path==='/api/health'&&req.method==='GET'){
+  const setupKeyConfigured=typeof env.SETUP_KEY==='string'&&env.SETUP_KEY.length>=32;
+  if(!env.DB)return reply({ok:false,database:'binding_missing',setupKeyConfigured},503);
+  const required=['households','users','household_members','bootstrap','auth_sessions','invitations','household_ledgers','auth_limits'];
+  try{
+   await env.DB.prepare('SELECT 1 AS ok').first();
+   const rows=await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table'").all();
+   const names=new Set(rows.results.map(r=>r.name)),missingTables=required.filter(n=>!names.has(n));
+   if(missingTables.length)return reply({ok:false,database:'migration_required',missingTables,setupKeyConfigured},503);
+   return reply({ok:true,database:'ready',setupKeyConfigured});
+  }catch(e){console.error('D1 readiness check failed',String(e?.message||e).slice(0,300));return reply({ok:false,database:'query_failed',setupKeyConfigured},503)}
+ }
  if(!env.DB)return fail('Database not configured',503);
  const db=env.DB;
  try{
