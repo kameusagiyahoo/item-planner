@@ -8,7 +8,7 @@ import {deltaLedger,goalStatus,reminders} from '../worker/model.mjs';
 import {dailyBackup} from '../worker/operations.mjs';
 const state={version:1,title:'台帳',periods:['今'],current:'今',items:[{id:'a',name:'ガーゼ',category:'衣類',have:1,memo:'',notes:{}}],plans:[{id:'p',itemId:'a',need:2,buy:'今',use:'今',notes:{need:'予備'}}]};
 function fixture(){
- const sqlite=new DatabaseSync(':memory:');sqlite.exec(readFileSync('drizzle/0001_native_accounts.sql','utf8'));sqlite.exec(readFileSync('drizzle/0002_admin_invitation.sql','utf8'));sqlite.exec(readFileSync('drizzle/0003_ledger_v2.sql','utf8'));sqlite.exec(readFileSync('drizzle/0004_daily_operations.sql','utf8'));sqlite.exec(readFileSync('drizzle/0005_relational_read.sql','utf8'));sqlite.exec(readFileSync('drizzle/0006_relational_write.sql','utf8'));sqlite.exec(readFileSync('drizzle/0007_passkeys.sql','utf8'));
+ const sqlite=new DatabaseSync(':memory:');sqlite.exec(readFileSync('drizzle/0001_native_accounts.sql','utf8'));sqlite.exec(readFileSync('drizzle/0002_admin_invitation.sql','utf8'));sqlite.exec(readFileSync('drizzle/0003_ledger_v2.sql','utf8'));sqlite.exec(readFileSync('drizzle/0004_daily_operations.sql','utf8'));sqlite.exec(readFileSync('drizzle/0005_relational_read.sql','utf8'));sqlite.exec(readFileSync('drizzle/0006_relational_write.sql','utf8'));sqlite.exec(readFileSync('drizzle/0007_passkeys.sql','utf8'));sqlite.exec(readFileSync('drizzle/0008_bridge_requests.sql','utf8'));
  const DB={prepare(sql){let args=[];return {bind(...v){args=v;return this},async first(){return sqlite.prepare(sql).get(...args)||null},async all(){return {results:sqlite.prepare(sql).all(...args)}},async run(){let r=sqlite.prepare(sql).run(...args);return {meta:{changes:Number(r.changes)}}}}},async batch(stmts){sqlite.exec('BEGIN');try{let results=[];for(const s of stmts)results.push(await s.run());sqlite.exec('COMMIT');return results}catch(e){sqlite.exec('ROLLBACK');throw e}}};
  const origin='https://item-planner.example.workers.dev',env={DB};const adminInvite=sqlite.prepare(readFileSync('scripts/issue-admin-invitation.sql','utf8')).get().token;
  const call=(path,method='GET',data,cookie='',override=origin)=>worker.fetch(new Request(origin+path,{method,headers:{Origin:override,'CF-Connecting-IP':'192.0.2.1',Cookie:cookie,...(data?{'Content-Type':'application/json'}:{})},...(data?{body:JSON.stringify(data)}:{})}),env);
@@ -106,7 +106,7 @@ test('current runtime does not require retired ledger table',async()=>{
  const cookie=authCookie(r);assert.equal((await call('/api/ledger','PUT',{revision:0,state},cookie)).status,200);
  // Isolated in-memory fixture only. Never execute this against production.
  sqlite.exec('DROP TABLE household_ledgers');
- const health=await (await call('/api/health')).json();assert.equal(health.database,'ready');assert.equal(health.appVersion,'7.0.0');
+ const health=await (await call('/api/health')).json();assert.equal(health.database,'ready');assert.equal(health.appVersion,'7.1.0');
  const x=await (await call('/api/ledger','GET',undefined,cookie)).json();assert.equal(x.state.items[0].name,'ガーゼ');
  const changed=structuredClone(x.state);changed.items[0].have=7;
  assert.equal((await call('/api/ledger','PATCH',{revision:x.revision,delta:deltaLedger(x.state,changed)},cookie)).status,200);
@@ -200,4 +200,33 @@ test('passkey endpoints enforce origin, active sessions, password and one-use ch
  const uid=sqlite.prepare('SELECT id FROM users').get().id;sqlite.prepare("INSERT INTO auth_passkeys(credential_id,user_id,public_key,counter,transports,label,created_at,rp_origin) VALUES('test',?,'fake',0,'[]','dummy',1,?)").run(uid,env.PASSKEY_ORIGIN);
  assert.equal((await call('/api/auth/recover','POST',{email:'passkey@example.com',password:'new-safe-password-456',recovery})).status,200);
  assert.equal(sqlite.prepare('SELECT count(*) n FROM auth_passkeys').get().n,0);assert.equal((await call('/api/ledger','GET',undefined,cookie)).status,401)
+});
+
+test('scoped bridge: proposal does not write, admin approval atomic, stale and duplicate denied',async()=>{
+ const {call,sqlite,env,adminInvite}=fixture(),r=await call('/api/auth/setup','POST',{email:'bridge@example.com',password:'safe-password-123',invite:adminInvite}),cookie=authCookie(r);
+ const sample=structuredClone(state);sample.title='合成テスト台帳';sample.periods=['陣痛・分娩','入院中'];sample.current='陣痛・分娩';sample.items[0].name='フェイスタオル';sample.plans[0].buy='';sample.plans[0].use='陣痛・分娩';sample.items.push({...sample.items[0],id:'b',have:7});sample.plans.push({...sample.plans[0],id:'q',itemId:'b',use:'入院中'});
+ assert.equal((await call('/api/ledger','PUT',{revision:0,state:sample},cookie)).status,200);
+ let key=await (await call('/api/bridge/tokens','POST',{label:'test'},cookie)).json();
+ const external=(x,token=key.token)=>worker.fetch(new Request('https://item-planner.example.workers.dev/bridge/v1',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(x)}),env);
+ const envelope=(operation,args,id=crypto.randomUUID())=>({version:'app-bridge-v1',app:'item-planner',requestId:id,operation,arguments:args});
+ let read=envelope('search_items',{query:'フェイスタオル',period:'陣痛・分娩'});
+ assert.equal((await external(read,'a'.repeat(64))).status,401);
+ let x=(await (await external(read)).json()).result;assert.equal(x.total,1);assert.equal(x.rows[0].itemId,'a');
+ let proposal=envelope('propose_set_quantity',{revision:x.revision,itemId:'a',planId:'p',before:1,value:2});
+ let pending=(await (await external(proposal)).json()).result;assert.equal(pending.status,'pending');
+ assert.equal((await (await call('/api/ledger','GET',undefined,cookie)).json()).state.items[0].have,1);
+ assert.equal((await external({...proposal,arguments:{...proposal.arguments,value:3}})).status,409);
+ assert.equal((await external(envelope('propose_set_quantity',{...proposal.arguments,planId:'q'}))).status,409);
+ assert.equal((await call('/api/bridge/approve','POST',{requestId:proposal.requestId})).status,401);
+ let applied=await (await call('/api/bridge/approve','POST',{requestId:proposal.requestId},cookie)).json();assert.equal(applied.status,'applied');assert.equal(applied.appliedRevision,2);
+ let again=await (await call('/api/bridge/approve','POST',{requestId:proposal.requestId},cookie)).json();assert.equal(again.appliedRevision,2);
+ assert.equal((await (await external(proposal)).json()).result.status,'applied');
+ let live=await (await call('/api/ledger','GET',undefined,cookie)).json();assert.equal(live.revision,2);assert.equal(live.state.items[0].have,2);assert.equal(live.state.items[1].have,7);
+ assert.equal(sqlite.prepare('SELECT count(*) n FROM planner_movements').get().n,1);
+ let stale=envelope('propose_set_quantity',{revision:2,itemId:'a',planId:'p',before:2,value:4});assert.equal((await external(stale)).status,200);
+ live.state.items[1].have=8;assert.equal((await call('/api/ledger','PUT',{revision:2,state:live.state},cookie)).status,200);
+ assert.equal((await call('/api/bridge/approve','POST',{requestId:stale.requestId},cookie)).status,409);
+ let keys=await (await call('/api/bridge/tokens','GET',undefined,cookie)).json();await call('/api/bridge/revoke','POST',{id:keys.tokens[0].id},cookie);
+ assert.equal((await external(read)).status,401);assert.equal((await call('/api/bridge/approve','POST',{requestId:stale.requestId},cookie)).status,409);
+ sqlite.close()
 });

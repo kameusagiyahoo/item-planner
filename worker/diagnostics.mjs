@@ -15,5 +15,5 @@ export async function diagnosticRoute(req,env,me){
   checks.push({id:r.id,title,count,revision:r.revision,valid,historyMatch,legacyPayload:!!r.legacyPayload,commands:r.commands,updatedAt:r.updatedAt,latestBackup:r.latestBackup,external});
  }
  let tables=(await db.prepare("SELECT name FROM sqlite_master WHERE name IN ('household_ledgers','planner_items','planner_plans','planner_legacy_insert','planner_legacy_update','planner_write_command')").all()).results.map(x=>x.name);
- return json({appVersion:'7.0.0',schemaVersion:7,checkedAt:new Date().toISOString(),externalConfigured:!!env.BACKUPS,legacyObjects:tables.filter(n=>n!=='planner_write_command'),writerPresent:tables.includes('planner_write_command'),ledgers:checks})
+ return json({appVersion:'7.1.0',schemaVersion:8,checkedAt:new Date().toISOString(),externalConfigured:!!env.BACKUPS,legacyObjects:tables.filter(n=>n!=='planner_write_command'),writerPresent:tables.includes('planner_write_command'),ledgers:checks})
 }

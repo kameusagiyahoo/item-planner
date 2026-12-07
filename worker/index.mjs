@@ -2,6 +2,7 @@ import {plannerRoute,mcpRoute} from './planner-api.mjs';
 import {dailyBackup,operationsRoute} from './operations.mjs';
 import {diagnosticRoute} from './diagnostics.mjs';
 import {passkeyRoute} from './passkeys.mjs';
+import {externalBridge,bridgeAdmin} from './bridge.mjs';
 const enc=new TextEncoder(), COOKIE='__Host-item_planner_session', DAY=86400000, MAX=500000;
 const token=()=>Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,'0')).join('');
 const hash=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(s))),x=>x.toString(16).padStart(2,'0')).join('');
@@ -26,7 +27,7 @@ async function account(db,req,env,path){
  let x=await body(req,16384),email=emailOf(x.email),p=x.password;if(!validEmail(email)||!validPass(p))return fail('メールアドレス・12〜128文字のパスワードを確認してください');
  if(!await limit(db,req,'auth',email))return fail('試行回数が多いため、時間をおいて再試行してください',429);
  if(path==='/api/auth/login'){let u=await db.prepare('SELECT id,password_hash,salt FROM users WHERE email=?').bind(email).first();let calculated=await passwordHash(p,u?.salt||'invalid-user-salt');if(!u||!safeEqual(calculated,u.password_hash))return fail('メールアドレスまたはパスワードが違います',401);return reply({ok:true},200,{'Set-Cookie':await session(db,u.id)})}
- if(path==='/api/auth/recover'){if(typeof x.recovery!=='string'||!/^[0-9a-f]{64}$/.test(x.recovery))return fail('復旧情報が違います',401);let u=await db.prepare('SELECT id,recovery_hash FROM users WHERE email=?').bind(email).first();let old=await hash(x.recovery);if(!u||!safeEqual(old,u.recovery_hash))return fail('復旧情報が違います',401);let salt=token(),recovery=token(),ph=await passwordHash(p,salt);let r=await db.batch([db.prepare('UPDATE users SET password_hash=?,salt=?,recovery_hash=? WHERE id=? AND recovery_hash=?').bind(ph,salt,await hash(recovery),u.id,old),db.prepare('DELETE FROM auth_sessions WHERE user_id=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND recovery_hash=?)').bind(u.id,u.id,await hash(recovery)),db.prepare('DELETE FROM auth_passkeys WHERE user_id=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND recovery_hash=?)').bind(u.id,u.id,await hash(recovery)),db.prepare('DELETE FROM auth_passkey_challenges WHERE user_id=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND recovery_hash=?)').bind(u.id,u.id,await hash(recovery))]);if(r[0].meta.changes!==1)return fail('復旧情報が違います',409);return reply({ok:true,recovery},200,{'Set-Cookie':await session(db,u.id)})}
+ if(path==='/api/auth/recover'){if(typeof x.recovery!=='string'||!/^[0-9a-f]{64}$/.test(x.recovery))return fail('復旧情報が違います',401);let u=await db.prepare('SELECT id,recovery_hash FROM users WHERE email=?').bind(email).first();let old=await hash(x.recovery);if(!u||!safeEqual(old,u.recovery_hash))return fail('復旧情報が違います',401);let salt=token(),recovery=token(),ph=await passwordHash(p,salt);let r=await db.batch([db.prepare('UPDATE users SET password_hash=?,salt=?,recovery_hash=? WHERE id=? AND recovery_hash=?').bind(ph,salt,await hash(recovery),u.id,old),db.prepare('DELETE FROM auth_sessions WHERE user_id=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND recovery_hash=?)').bind(u.id,u.id,await hash(recovery)),db.prepare('UPDATE planner_bridge_tokens SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL AND EXISTS(SELECT 1 FROM users WHERE id=? AND recovery_hash=?)').bind(Date.now(),u.id,u.id,await hash(recovery)),db.prepare('DELETE FROM auth_passkeys WHERE user_id=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND recovery_hash=?)').bind(u.id,u.id,await hash(recovery)),db.prepare('DELETE FROM auth_passkey_challenges WHERE user_id=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND recovery_hash=?)').bind(u.id,u.id,await hash(recovery))]);if(r[0].meta.changes!==1)return fail('復旧情報が違います',409);return reply({ok:true,recovery},200,{'Set-Cookie':await session(db,u.id)})}
  if(path!=='/api/auth/setup'&&path!=='/api/auth/register')return fail('Not found',404);
  let id=crypto.randomUUID(),salt=token(),recovery=token(),now=Date.now(),h=crypto.randomUUID(),inviteHash='',admin=path.endsWith('/setup');
  if(admin){if(await db.prepare('SELECT id FROM bootstrap WHERE id=1').first())return fail('初期設定済みです',409);if(typeof x.invite!=='string'||!/^[0-9a-f]{64}$/.test(x.invite))return fail('管理者招待コードを入力してください',403);let i=await db.prepare('SELECT id FROM admin_bootstrap_invites WHERE id=1 AND token=? AND expires_at>?').bind(x.invite,now).first();if(!i)return fail('管理者招待コードが無効または期限切れです',403)}
@@ -59,13 +60,14 @@ async function account(db,req,env,path){
 }
 export default {async scheduled(event,env,ctx){ctx.waitUntil(dailyBackup(env,event.scheduledTime))},async fetch(req,env){
  const u=new URL(req.url),path=u.pathname;
+ if(path==='/bridge/v1'){if(!env.DB)return fail('Database not configured',503);try{return await externalBridge(req,env,{reply,fail,body,hash,limit})}catch(e){if(e instanceof InputError)return fail(e.message,e.status);return fail('Bridge request failed',500)}}
  if(path==='/mcp'){if(!env.DB)return fail('Database not configured',503);try{return await mcpRoute(req,env.DB,body)}catch{return fail('Agent request failed',500)}}
  if(!path.startsWith('/api/')){let res=await env.ASSETS.fetch(req);let h=new Headers(res.headers);h.set('Referrer-Policy','no-referrer');h.set('X-Content-Type-Options','nosniff');h.set('X-Frame-Options','SAMEORIGIN');h.set('Permissions-Policy','camera=(), microphone=(), geolocation=()');h.set('Content-Security-Policy',"default-src 'self'; script-src 'self' 'unsafe-inline' https://accounts.google.com https://apis.google.com https://*.gstatic.com; style-src 'self' 'unsafe-inline' https://accounts.google.com; connect-src 'self' https://accounts.google.com https://*.googleapis.com https://apis.google.com https://*.gstatic.com; frame-src https://accounts.google.com https://docs.google.com https://drive.google.com https://*.googleusercontent.com; img-src 'self' data: https://*.googleusercontent.com https://*.gstatic.com; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'self'; worker-src 'self'");return new Response(res.body,{status:res.status,headers:h})}
  if(!['GET','HEAD'].includes(req.method)&&req.headers.get('Origin')!==u.origin)return fail('Origin not allowed',403);
  if(path==='/api/health'&&req.method==='GET'){
   
   if(!env.DB)return reply({ok:false,database:'binding_missing'},503);
-  const required=['households','users','household_members','bootstrap','auth_sessions','invitations','auth_limits','admin_bootstrap_invites','planner_ledgers','planner_versions','planner_agent_tokens','planner_daily_backups','planner_movements','planner_ledger_meta','planner_period_rows','planner_item_rows','planner_plan_rows','planner_goal_rows','planner_goal_plan_rows','planner_goal_dependency_rows','planner_write_commands','auth_passkeys','auth_passkey_challenges'];
+  const required=['households','users','household_members','bootstrap','auth_sessions','invitations','auth_limits','admin_bootstrap_invites','planner_ledgers','planner_versions','planner_agent_tokens','planner_daily_backups','planner_movements','planner_ledger_meta','planner_period_rows','planner_item_rows','planner_plan_rows','planner_goal_rows','planner_goal_plan_rows','planner_goal_dependency_rows','planner_write_commands','auth_passkeys','auth_passkey_challenges','planner_bridge_tokens','planner_bridge_requests'];
   try{
    await env.DB.prepare('SELECT 1 AS ok').first();
    const rows=await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table'").all();
@@ -73,7 +75,7 @@ export default {async scheduled(event,env,ctx){ctx.waitUntil(dailyBackup(env,eve
    if(missingTables.length)return reply({ok:false,database:'migration_required',missingTables},503);
    const initialized=!!(await env.DB.prepare('SELECT id FROM bootstrap WHERE id=1').first());
    const adminInvitationReady=!initialized&&!!(await env.DB.prepare('SELECT id FROM admin_bootstrap_invites WHERE id=1 AND expires_at>?').bind(Date.now()).first());
-   return reply({ok:true,database:'ready',initialized,adminInvitationReady,schemaVersion:7,appVersion:'7.0.0'});
+   return reply({ok:true,database:'ready',initialized,adminInvitationReady,schemaVersion:8,appVersion:'7.1.0'});
   }catch(e){console.error('D1 readiness check failed',String(e?.message||e).slice(0,300));return reply({ok:false,database:'query_failed'},503)}
  }
  if(!env.DB)return fail('Database not configured',503);
@@ -82,6 +84,7 @@ export default {async scheduled(event,env,ctx){ctx.waitUntil(dailyBackup(env,eve
  if(path==='/api/auth/passkeys'||path.startsWith('/api/auth/passkeys/'))return await passkeyRoute(req,env,{reply,fail,body,context,hash,cookieToken,cookie,passwordHash,safeEqual,validPass,limit});
  if(path.startsWith('/api/auth/'))return await account(db,req,env,path);
  const me=await context(db,req);if(!me)return fail('ログインしてください',401);
+ if(path.startsWith('/api/bridge/'))return await bridgeAdmin(req,env,me,{reply,fail,body,hash,token});
  const diagnostic=await diagnosticRoute(req,env,me);if(diagnostic)return diagnostic;
  const operation=await operationsRoute(req,env,me,body);if(operation)return operation;
  const planned=await plannerRoute(req,db,me,body);if(planned)return planned;
