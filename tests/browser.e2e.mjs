@@ -59,6 +59,23 @@ try{
  await page.waitForFunction(()=>document.querySelector('#cf-status')?.textContent==='共有保存済み');
  live=await (await call('/api/ledger','GET',null,cookie)).json();assert.equal(live.state.items[0].have,5);assert.equal(live.state.items[0].memo,'共有側の補足');
  await click('nav-more');await click('tab','[data-tab="settings"]');await page.getByText('保存・履歴・管理',{exact:true}).click();await click('cf-diagnostics');await page.getByRole('heading',{name:'システム診断'}).waitFor();assert.ok((await page.locator('#dialog').innerText()).includes('一致'));await click('close');
+
+ // WebAuthn resident credential on a virtual authenticator; verify real signatures.
+ const cdp=await ctx.newCDPSession(page);await cdp.send('WebAuthn.enable');
+ const {authenticatorId}=await cdp.send('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',transport:'internal',hasResidentKey:true,hasUserVerification:true,isUserVerified:true,automaticPresenceSimulation:true}});
+ await click('cf-passkeys');await page.getByRole('heading',{name:'パスキー管理'}).waitFor();await click('cf-passkey-add');
+ await page.locator('#passkey-label').fill('テスト端末');await page.locator('#passkey-password').fill('safe-password-123');await click('cf-passkey-register-options');await page.locator('button[data-action="cf-passkey-verify"]').waitFor();await click('cf-passkey-verify');
+ await page.locator('#dialog').getByText('テスト端末',{exact:true}).waitFor();await click('close');
+ let keys=await (await call('/api/auth/passkeys','GET',null,cookie)).json();assert.equal(keys.passkeys.length,1);
+ const credential=await cdp.send('WebAuthn.getCredentials',{authenticatorId});assert.equal(credential.credentials.length,1);
+ await click('cf-logout');await page.locator('#auth-form').waitFor();assert.equal(await page.locator('#auth-email').inputValue(),'');
+ await click('cf-passkey-login-options');await page.locator('button[data-action="cf-passkey-verify"]').waitFor();
+ let signed=page.waitForRequest(r=>r.url().endsWith('/api/auth/passkeys/login/verify')&&r.method()==='POST');await click('cf-passkey-verify');let assertion=(await signed).postDataJSON();
+ await page.locator('.mobile-list button[data-action="detail"]').first().waitFor();
+ assert.equal((await call('/api/auth/passkeys/login/verify','POST',assertion)).status,400);
+ await click('nav-more');await click('tab','[data-tab="settings"]');await click('cf-passkeys');await page.locator('#dialog').getByText('テスト端末',{exact:true}).waitFor();await click('cf-passkey-remove');await page.locator('#passkey-password').fill('safe-password-123');await click('cf-passkey-remove-confirm');
+ await page.locator('#dialog').getByText('パスキーはまだ登録されていません。',{exact:true}).waitFor();await click('close');assert.equal((await (await call('/api/auth/passkeys','GET',null,cookie)).json()).passkeys.length,0);
+ await cdp.send('WebAuthn.removeVirtualAuthenticator',{authenticatorId});
  await page.evaluate(()=>navigator.serviceWorker.ready);await page.waitForFunction(()=>!!navigator.serviceWorker.controller);const cached=await page.evaluate(async()=>{const keys=await caches.keys();const all=[];for(const key of keys)for(const req of await (await caches.open(key)).keys())all.push(new URL(req.url).pathname);return all});assert.ok(cached.includes('/'));assert.ok(cached.every(x=>['/','/manifest.webmanifest','/icon.svg'].includes(x)));await ctx.setOffline(true);await page.reload();await page.locator('#app').getByText('オフラインです。再接続後にログインしてください。',{exact:true}).waitFor();assert.equal(await page.locator('.mobile-list').count(),0);assert.deepEqual(errors,[]);
- await ctx.close();console.log('Browser E2E passed: mobile review, cost, persistence, offline edit, Undo, conflict resolution and diagnostics');
+ await ctx.close();console.log('Browser E2E passed: mobile review, cost, persistence, offline edit, Undo, conflict resolution, diagnostics and passkeys');
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));sqlite.close()}

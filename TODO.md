@@ -31,3 +31,6 @@
 
 - [x] V6 diagnostics, structured merge UI, unsynced undo, input validation, assessment index and domain load tests.
 - [ ] Production integrity and R2 restore verification, real Safari/Google Drive OAuth, full security audit, old table retirement, browser virtualization, capacity beyond 500KB, external notifications.
+
+- [x] V7 passkey registration, usernameless login, management, verification and recovery revocation.
+- [ ] Real iPhone Safari/PWA passkey validation and production migration; password change UI and session management remain future work.

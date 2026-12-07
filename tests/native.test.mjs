@@ -181,3 +181,23 @@ test('diagnostics are admin-only and malformed or oversized inputs are rejected'
  assert.equal((await call('/api/ledger','GET',undefined,cookie)).status,200);
  sqlite.close()
 });
+
+test('passkey endpoints enforce origin, active sessions, password and one-use challenges',async()=>{
+ const {call,sqlite,env,adminInvite}=fixture();env.PASSKEY_ORIGIN='https://item-planner.example.workers.dev';
+ const r=await call('/api/auth/setup','POST',{email:'passkey@example.com',password:'safe-password-123',invite:adminInvite});const cookie=authCookie(r),recovery=(await r.json()).recovery;
+ assert.equal((await call('/api/auth/passkeys')).status,401);
+ assert.equal((await call('/api/auth/passkeys/register/options','POST',{password:'safe-password-123'})).status,401);
+ assert.equal((await call('/api/auth/passkeys/register/options','POST',{password:'wrong-password'},cookie)).status,403);
+ assert.equal((await call('/api/auth/passkeys/login/options','POST',{},'','https://evil.example')).status,403);
+ let x=await (await call('/api/auth/passkeys/register/options','POST',{password:'safe-password-123'},cookie)).json();assert.equal(x.options.authenticatorSelection.residentKey,'required');assert.equal(x.options.authenticatorSelection.userVerification,'required');
+ assert.equal((await call('/api/auth/passkeys/register/verify','POST',{id:x.id,response:{}},cookie)).status,400);
+ assert.equal((await call('/api/auth/passkeys/register/verify','POST',{id:x.id,response:{}},cookie)).status,400);
+ assert.equal(sqlite.prepare('SELECT count(*) n FROM auth_passkey_challenges').get().n,0);
+ const y=await (await call('/api/auth/passkeys/login/options','POST',{})).json();assert.equal(y.options.userVerification,'required');
+ assert.equal((await call('/api/auth/passkeys/login/verify','POST',{id:y.id,response:{id:'invalid'}})).status,401);
+ assert.equal((await call('/api/auth/passkeys/login/verify','POST',{id:y.id,response:{id:'invalid'}})).status,400);
+ // Recovery revokes previously registered credentials and sessions.
+ const uid=sqlite.prepare('SELECT id FROM users').get().id;sqlite.prepare("INSERT INTO auth_passkeys(credential_id,user_id,public_key,counter,transports,label,created_at,rp_origin) VALUES('test',?,'fake',0,'[]','dummy',1,?)").run(uid,env.PASSKEY_ORIGIN);
+ assert.equal((await call('/api/auth/recover','POST',{email:'passkey@example.com',password:'new-safe-password-456',recovery})).status,200);
+ assert.equal(sqlite.prepare('SELECT count(*) n FROM auth_passkeys').get().n,0);assert.equal((await call('/api/ledger','GET',undefined,cookie)).status,401)
+});
