@@ -1,0 +1,34 @@
+# TEMPLATE ONLY. Install only in a separate verified private repository.
+name: Private app bridge read
+on:
+  push:
+    branches: [main]
+    paths: ['requests/current.json']
+permissions:
+  contents: read
+concurrency:
+  group: app-bridge-read
+  cancel-in-progress: false
+jobs:
+  read:
+    if: github.event.repository.private == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run allowlisted read request
+        env:
+          BRIDGE_PRIVATE_REPOSITORY: ${{ github.event.repository.private }}
+          ITEM_PLANNER_READ_TOKEN: ${{ secrets.ITEM_PLANNER_READ_TOKEN }}
+        run: node bridge/run-private.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bridge-response
+          path: response.json
+          retention-days: 1
+          if-no-files-found: error
