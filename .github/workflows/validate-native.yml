@@ -21,6 +21,7 @@ jobs:
         run: |
           node --check worker/index.mjs
           npm run validate
+          node --test bridge/bridge.test.mjs
           npx wrangler deploy --dry-run --outdir /tmp/item-planner-worker
       - name: Install browser test dependencies
         run: |
