@@ -9,27 +9,30 @@ export function periodState(s,p,day){
  let curr=s.periods.indexOf(s.current),i=s.periods.indexOf(p);return curr<0||i<0?'unknown':i<curr?'past':i===curr?'current':'future';
 }
 export function activePeriods(s,day){return s.periods.filter(p=>periodState(s,p,day)==='current')}
-export function assess(s,p,i,day){
+export function assessmentIndex(s){const plans=new Map();for(const p of s.plans){let a=plans.get(p.itemId);if(!a)plans.set(p.itemId,a=[]);a.push(p)}return plans}
+export function assess(s,p,i,day,index){
  let required=p.need,have=i.have;
  if(i.kind==='consumable'){
   const order=s.periods.indexOf(p.use);
-  if(order>=0&&periodState(s,p.use,day)!=='past'){const relevant=s.plans.filter(q=>q.itemId===i.id&&s.periods.indexOf(q.use)>=0&&s.periods.indexOf(q.use)<=order&&periodState(s,q.use,day)!=='past');required=relevant.some(q=>q.need==null)?null:relevant.reduce((a,q)=>a+q.need,0)}
+  if(order>=0&&periodState(s,p.use,day)!=='past'){const relevant=(index?index.get(i.id)||[]:s.plans).filter(q=>q.itemId===i.id&&s.periods.indexOf(q.use)>=0&&s.periods.indexOf(q.use)<=order&&periodState(s,q.use,day)!=='past');required=relevant.some(q=>q.need==null)?null:relevant.reduce((a,q)=>a+q.need,0)}
  }
  if(required==null||have==null){const timing=required==null&&have==null?'必要数・所持数未確認':required==null?'必要数未確認':'所持数未確認';return {q:'要確認',timing,tone:'future',text:'要確認 / '+timing,delta:null,required}}
  const delta=required-have,q=delta>0?'不足'+delta:delta<0?'余剰'+(-delta):'充足',u=periodState(s,p.use,day),b=periodState(s,p.buy,day),timing=delta<=0?'充足済':['past','current'].includes(u)?'使用時期到達':b==='past'?'予定超過':b==='current'?'購入予定期':b==='future'?'将来購入':'時期未設定';
  return {q,timing,tone:delta<=0?'ok':['予定超過','使用時期到達'].includes(timing)?'late':timing==='購入予定期'?'warn':'future',text:q+' / '+timing,delta,required};
 }
-export function mergeLedger(base,local,remote){
- const eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b),conflicts=[];
+export function mergeLedger(base,local,remote,choices=null){
+ const eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b),conflicts=[],details=[];
  const obj=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
- function merge(b,l,r,path){
+ function merge(b,l,r,path,segments=[]){
   if(eq(l,r)||eq(b,r))return l;if(eq(b,l))return r;
-  if(obj(b)&&obj(l)&&obj(r)){let out={};for(const k of new Set([...Object.keys(b),...Object.keys(l),...Object.keys(r)])){const x=merge(b[k],l[k],r[k],path+'.'+k);if(x!==undefined)Object.defineProperty(out,k,{value:x,enumerable:true,writable:true,configurable:true})}return out}
-  if(['.items','.plans','.groups'].includes(path)&&[b,l,r].every(Array.isArray)){const m=a=>new Map(a.map(x=>[x.id,x]));let bm=m(b),lm=m(l),rm=m(r);return [...new Set([...rm.keys(),...lm.keys(),...bm.keys()])].map(id=>merge(bm.get(id),lm.get(id),rm.get(id),path+'.'+id)).filter(x=>x!==undefined)}
-  conflicts.push(path);return l;
+  if(obj(b)&&obj(l)&&obj(r)){let out={};const coupled=segments.length===2&&segments[0]==='items';if(coupled){let stock=x=>({have:x.have,movement:x.movement});let x=mergeStock(stock(b),stock(l),stock(r),path,segments);out.have=x.have;out.movement=x.movement}for(const k of new Set([...Object.keys(b),...Object.keys(l),...Object.keys(r)])){if(coupled&&['have','movement'].includes(k))continue;const x=merge(b[k],l[k],r[k],path+'.'+k,[...segments,k]);if(x!==undefined)Object.defineProperty(out,k,{value:x,enumerable:true,writable:true,configurable:true})}return out}
+  if(['.items','.plans','.groups'].includes(path)&&[b,l,r].every(Array.isArray)){const m=a=>new Map(a.map(x=>[x.id,x]));let bm=m(b),lm=m(l),rm=m(r);return [...new Set([...rm.keys(),...lm.keys(),...bm.keys()])].map(id=>merge(bm.get(id),lm.get(id),rm.get(id),path+'.'+id,[...segments,id])).filter(x=>x!==undefined)}
+  return choose(b,l,r,path,segments);
  }
+ function choose(b,l,r,path,segments){const key=JSON.stringify(segments);const choice=choices?.[key];if(choice==='local')return l;if(choice==='remote')return r;conflicts.push(path);details.push({key,segments,base:b,local:l,remote:r});return l}
+ function mergeStock(b,l,r,path,segments){if(eq(l,r)||eq(b,r))return l;if(eq(b,l))return r;return choose(b,l,r,path+'.have',[...segments,'stock'])}
  const strip=x=>{let y={...x};delete y.updated;return y};
- return {state:{...merge(strip(base),strip(local),strip(remote),''),updated:remote.updated},conflicts};
+ return {state:{...merge(strip(base),strip(local),strip(remote),''),updated:remote.updated},conflicts,details};
 }
 
 const META_KEYS=['title','periods','current','baseDate','periodMode','periodRanges','groups','archived','budgetEnabled','budget'];
@@ -76,13 +79,13 @@ export function normalizeGroups(s,plans){
 export function goalStatus(s,id){
  const map=new Map((s.groups||[]).map(g=>[g.id,g])),plans=new Map(s.plans.map(p=>[p.id,p])),items=new Map(s.items.map(i=>[i.id,i])),seen=new Set(),all=new Set();
  function collect(g){if(!g||seen.has(g.id))return;seen.add(g.id);for(const p of g.planIds)all.add(p);for(const d of g.requires)collect(map.get(d))}
- collect(map.get(id));let done=0,unknown=0,short=0;
- for(const k of all){let p=plans.get(k),i=p&&items.get(p.itemId);if(!i)continue;let d=assess(s,p,i).delta;if(d===null)unknown++;else if(d>0)short++;else done++}
+ collect(map.get(id));let done=0,unknown=0,short=0,index=assessmentIndex(s);
+ for(const k of all){let p=plans.get(k),i=p&&items.get(p.itemId);if(!i)continue;let d=assess(s,p,i,undefined,index).delta;if(d===null)unknown++;else if(d>0)short++;else done++}
  return {total:done+unknown+short,done,unknown,short,planIds:[...all]};
 }
 export function reminders(s,day){
- const items=new Map(s.items.map(i=>[i.id,i])),out=[];
- for(const p of s.plans){let i=items.get(p.itemId);if(!i)continue;let a=assess(s,p,i,day),buy=periodState(s,p.buy,day),use=periodState(s,p.use,day);
+ const items=new Map(s.items.map(i=>[i.id,i])),out=[],index=assessmentIndex(s);
+ for(const p of s.plans){let i=items.get(p.itemId);if(!i)continue;let a=assess(s,p,i,day,index),buy=periodState(s,p.buy,day),use=periodState(s,p.use,day);
   if(a.delta!==null&&a.delta<=0)continue;
   let level=['past','current'].includes(use)?'use':buy==='past'?'overdue':buy==='current'?'due':a.delta===null?'unknown':null;
   if(level)out.push({planId:p.id,name:i.name,category:i.category,level,delta:a.delta,buy:p.buy,use:p.use});

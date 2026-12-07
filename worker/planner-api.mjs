@@ -1,6 +1,6 @@
 import {clean} from './validation.mjs';
 import {writeLedger} from './repository.mjs';
-import {mergeLedger,assess,activePeriods,applyDelta,copyLedger} from './model.mjs';
+import {mergeLedger,assess,activePeriods,applyDelta,copyLedger,assessmentIndex} from './model.mjs';
 const encoder=new TextEncoder(),MAX=500000;
 const resp=(x,status=200)=>new Response(JSON.stringify(x),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 const err=(error,status=400,extra={})=>resp({error,...extra},status);
@@ -9,7 +9,7 @@ const hash=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-25
 const idOK=x=>typeof x==='string'&&/^[a-zA-Z0-9_-]{1,80}$/.test(x);
 const get=async(db,h,id)=>{let r=await db.prepare('SELECT revision,payload,updated_at FROM planner_current_state WHERE household_id=? AND ledger_id=?').bind(h,id).first();return r?{revision:r.revision,state:r.payload?clean(JSON.parse(r.payload),true):null,updatedAt:r.updated_at}:id==='main'?{revision:0,state:null,updatedAt:null}:null};
 const list=async(db,h)=>{let r=await db.prepare("SELECT ledger_id AS id,revision,updated_at AS updatedAt,COALESCE(json_extract(payload,'$.title'),'新しい台帳') AS title,COALESCE(json_extract(payload,'$.archived'),0) AS archived FROM planner_current_state WHERE household_id=? ORDER BY CASE WHEN ledger_id='main' THEN 0 ELSE 1 END,updated_at DESC").bind(h).all();return r.results.some(x=>x.id==='main')?r.results:[{id:'main',title:'既存台帳',revision:0,updatedAt:null},...r.results]};
-const project=(s,id)=>({ledgerId:id,title:s.title,currentPeriods:activePeriods(s),updatedAt:s.updated,rows:s.plans.map(p=>{let i=s.items.find(x=>x.id===p.itemId);return {planId:p.id,itemId:i.id,カテゴリー:i.category,品名:i.name,必要数:p.need,所持数:i.have,購入時期:p.buy,使用時期:p.use,備考:i.memo,種類:i.kind||'reusable',結果:assess(s,p,i).text,補足:{...i.notes,...p.notes}}})});
+const project=(s,id)=>{const index=assessmentIndex(s),items=new Map(s.items.map(i=>[i.id,i]));return ({ledgerId:id,title:s.title,currentPeriods:activePeriods(s),updatedAt:s.updated,rows:s.plans.map(p=>{let i=items.get(p.itemId);return {planId:p.id,itemId:i.id,カテゴリー:i.category,品名:i.name,必要数:p.need,所持数:i.have,購入時期:p.buy,使用時期:p.use,備考:i.memo,種類:i.kind||'reusable',結果:assess(s,p,i,undefined,index).text,補足:{...i.notes,...p.notes}}})})};
 export async function plannerRoute(req,db,me,body){
  const url=new URL(req.url),path=url.pathname,h=me.householdId,id=url.searchParams.get('id')||'main';
  if(!idOK(id))return err('台帳IDが不正です');

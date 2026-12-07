@@ -1,5 +1,6 @@
 import {plannerRoute,mcpRoute} from './planner-api.mjs';
 import {dailyBackup,operationsRoute} from './operations.mjs';
+import {diagnosticRoute} from './diagnostics.mjs';
 const enc=new TextEncoder(), COOKIE='__Host-item_planner_session', DAY=86400000, MAX=500000;
 const token=()=>Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,'0')).join('');
 const hash=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(s))),x=>x.toString(16).padStart(2,'0')).join('');
@@ -12,7 +13,8 @@ const reply=(x,status=200,headers={})=>new Response(JSON.stringify(x),{status,he
 const fail=(error,status=400)=>reply({error},status);
 const cookie=t=>COOKIE+'='+t+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age='+ (t?604800:0);
 const cookieToken=req=>{let p=(req.headers.get('Cookie')||'').split(';').map(x=>x.trim()).find(x=>x.startsWith(COOKIE+'='));return p?p.slice(COOKIE.length+1):''};
-async function body(req,max=MAX){if(Number(req.headers.get('Content-Length')||0)>max)throw Error('入力が大きすぎます');let r=req.body?.getReader();if(!r)throw Error('入力がありません');let parts=[],n=0;for(;;){let x=await r.read();if(x.done)break;n+=x.value.length;if(n>max){await r.cancel();throw Error('入力が大きすぎます')}parts.push(x.value)}let b=new Uint8Array(n),at=0;for(const p of parts){b.set(p,at);at+=p.length}return JSON.parse(new TextDecoder().decode(b))}
+class InputError extends Error{constructor(message,status=400){super(message);this.status=status}}
+async function body(req,max=MAX){if(Number(req.headers.get('Content-Length')||0)>max)throw new InputError('入力が大きすぎます',413);let r=req.body?.getReader();if(!r)throw new InputError('入力がありません');let parts=[],n=0;for(;;){let x=await r.read();if(x.done)break;n+=x.value.length;if(n>max){await r.cancel();throw new InputError('入力が大きすぎます',413)}parts.push(x.value)}let b=new Uint8Array(n),at=0;for(const p of parts){b.set(p,at);at+=p.length}let x;try{x=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(b))}catch{throw new InputError('JSON形式が不正です')}if(!x||typeof x!=='object'||Array.isArray(x))throw new InputError('JSONオブジェクトを指定してください');return x}
 async function limit(db,req,kind,email=''){let ip=req.headers.get('CF-Connecting-IP')||'unknown',now=Date.now(),start=Math.floor(now/600000)*600000;let keys=[await hash(kind+':ip:'+ip)];if(email)keys.push(await hash(kind+':email:'+email));for(const k of keys){let r=await db.prepare('INSERT INTO auth_limits(key,window_start,attempts) VALUES(?,?,1) ON CONFLICT(key) DO UPDATE SET attempts=CASE WHEN window_start=excluded.window_start THEN attempts+1 ELSE 1 END,window_start=excluded.window_start RETURNING attempts').bind(k,start).first();if(r.attempts>10)return false}return true}
 async function context(db,req){let t=cookieToken(req);if(!/^[0-9a-f]{64}$/.test(t))return null;return db.prepare('SELECT u.id AS userId,u.email,m.household_id AS householdId,m.role,h.name AS householdName FROM auth_sessions s JOIN users u ON u.id=s.user_id JOIN household_members m ON m.user_id=u.id JOIN households h ON h.id=m.household_id WHERE s.token_hash=? AND s.expires_at>?').bind(await hash(t),Date.now()).first()}
 async function session(db,userId){let t=token();await db.batch([db.prepare('DELETE FROM auth_sessions WHERE expires_at<=?').bind(Date.now()),db.prepare('DELETE FROM auth_limits WHERE window_start<?').bind(Date.now()-86400000),db.prepare('INSERT INTO auth_sessions(token_hash,user_id,expires_at) VALUES(?,?,?)').bind(await hash(t),userId,Date.now()+7*DAY)]);return cookie(t)}
@@ -57,7 +59,7 @@ async function account(db,req,env,path){
 export default {async scheduled(event,env,ctx){ctx.waitUntil(dailyBackup(env,event.scheduledTime))},async fetch(req,env){
  const u=new URL(req.url),path=u.pathname;
  if(path==='/mcp'){if(!env.DB)return fail('Database not configured',503);try{return await mcpRoute(req,env.DB,body)}catch{return fail('Agent request failed',500)}}
- if(!path.startsWith('/api/')){let res=await env.ASSETS.fetch(req);let h=new Headers(res.headers);h.set('Referrer-Policy','no-referrer');h.set('X-Content-Type-Options','nosniff');h.set('X-Frame-Options','SAMEORIGIN');h.set('Permissions-Policy','camera=(), microphone=(), geolocation=()');return new Response(res.body,{status:res.status,headers:h})}
+ if(!path.startsWith('/api/')){let res=await env.ASSETS.fetch(req);let h=new Headers(res.headers);h.set('Referrer-Policy','no-referrer');h.set('X-Content-Type-Options','nosniff');h.set('X-Frame-Options','SAMEORIGIN');h.set('Permissions-Policy','camera=(), microphone=(), geolocation=()');h.set('Content-Security-Policy',"default-src 'self'; script-src 'self' 'unsafe-inline' https://accounts.google.com https://apis.google.com https://*.gstatic.com; style-src 'self' 'unsafe-inline' https://accounts.google.com; connect-src 'self' https://accounts.google.com https://*.googleapis.com https://apis.google.com https://*.gstatic.com; frame-src https://accounts.google.com https://docs.google.com https://drive.google.com https://*.googleusercontent.com; img-src 'self' data: https://*.googleusercontent.com https://*.gstatic.com; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'self'; worker-src 'self'");return new Response(res.body,{status:res.status,headers:h})}
  if(!['GET','HEAD'].includes(req.method)&&req.headers.get('Origin')!==u.origin)return fail('Origin not allowed',403);
  if(path==='/api/health'&&req.method==='GET'){
   
@@ -70,7 +72,7 @@ export default {async scheduled(event,env,ctx){ctx.waitUntil(dailyBackup(env,eve
    if(missingTables.length)return reply({ok:false,database:'migration_required',missingTables},503);
    const initialized=!!(await env.DB.prepare('SELECT id FROM bootstrap WHERE id=1').first());
    const adminInvitationReady=!initialized&&!!(await env.DB.prepare('SELECT id FROM admin_bootstrap_invites WHERE id=1 AND expires_at>?').bind(Date.now()).first());
-   return reply({ok:true,database:'ready',initialized,adminInvitationReady,schemaVersion:6,appVersion:'5.0.0'});
+   return reply({ok:true,database:'ready',initialized,adminInvitationReady,schemaVersion:6,appVersion:'6.0.0'});
   }catch(e){console.error('D1 readiness check failed',String(e?.message||e).slice(0,300));return reply({ok:false,database:'query_failed'},503)}
  }
  if(!env.DB)return fail('Database not configured',503);
@@ -78,11 +80,12 @@ export default {async scheduled(event,env,ctx){ctx.waitUntil(dailyBackup(env,eve
  try{
  if(path.startsWith('/api/auth/'))return await account(db,req,env,path);
  const me=await context(db,req);if(!me)return fail('ログインしてください',401);
+ const diagnostic=await diagnosticRoute(req,env,me);if(diagnostic)return diagnostic;
  const operation=await operationsRoute(req,env,me,body);if(operation)return operation;
  const planned=await plannerRoute(req,db,me,body);if(planned)return planned;
  if(path==='/api/members'&&req.method==='GET'){let r=await db.prepare('SELECT u.id,u.email,m.role FROM household_members m JOIN users u ON u.id=m.user_id WHERE m.household_id=? ORDER BY m.role,u.email').bind(me.householdId).all();return reply({members:r.results})}
  if(path==='/api/invite'&&req.method==='POST'){if(me.role!=='admin')return fail('管理者のみ招待できます',403);let x=await body(req,16384),email=emailOf(x.email);if(!validEmail(email))return fail('メールアドレスが不正です');if(await db.prepare('SELECT u.id FROM users u JOIN household_members m ON m.user_id=u.id WHERE u.email=?').bind(email).first())return fail('既に共有へ参加しています',409);let t=token(),now=Date.now();await db.batch([db.prepare('DELETE FROM invitations WHERE household_id=? AND email=? AND consumed_at IS NULL').bind(me.householdId,email),db.prepare('INSERT INTO invitations(token_hash,household_id,email,expires_at) VALUES(?,?,?,?)').bind(await hash(t),me.householdId,email,now+7*DAY)]);return reply({link:u.origin+'/#invite='+t,expiresAt:now+7*DAY})}
  if(path==='/api/members/remove'&&req.method==='POST'){if(me.role!=='admin')return fail('管理者のみ変更できます',403);let x=await body(req,16384);if(typeof x.id!=='string'||x.id===me.userId)return fail('管理者は削除できません');let r=await db.batch([db.prepare('DELETE FROM auth_sessions WHERE user_id=? AND EXISTS (SELECT 1 FROM household_members WHERE user_id=? AND household_id=? AND role=\'member\')').bind(x.id,x.id,me.householdId),db.prepare("DELETE FROM household_members WHERE household_id=? AND user_id=? AND role='member'").bind(me.householdId,x.id)]);return r[1].meta.changes?reply({ok:true}):fail('対象が見つかりません',404)}
  return fail('Not found',404)
- }catch(e){console.error('API request failed',path);return fail('処理に失敗しました。設定・入力内容を確認してください',500)}
+ }catch(e){if(e instanceof InputError)return fail(e.message,e.status);console.error('API request failed',path);return fail('処理に失敗しました。設定・入力内容を確認してください',500)}
 }};
