@@ -1,0 +1,11 @@
+{
+  "version": "app-bridge-v1",
+  "requestId": "28de529d-7308-4da0-8cb2-22b584e37f33",
+  "app": "demo",
+  "operation": "search_items",
+  "arguments": {
+    "query": "GAUZE",
+    "status": "short",
+    "limit": 10
+  }
+}
