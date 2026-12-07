@@ -12,3 +12,5 @@
 - V5 uses the revision-checked relational writer and history trigger; do not bypass it. Cost forecast must not double-count reusable items; unknown prices/quantities are explicit. Service worker caches only public shell assets, never private API responses.
 
 - V5: use worker/repository.mjs and atomic planner_write_commands trigger. Relational rows are authoritative; JSON snapshots only history/backup/export and transient write command. Never directly modify production rows outside validated transactions. Do not drop historical migration tables without verified backup.
+
+- V6: use structured merge details/keys; preserve coupled stock/movement. Undo is unsynced only. Admin diagnostic is read-only, scoped to household; no private data or secrets in public health endpoint. Keep 500KB limit and do not claim 10k production support from domain benchmark.

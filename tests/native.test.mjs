@@ -106,7 +106,7 @@ test('current runtime does not require retired ledger table',async()=>{
  const cookie=authCookie(r);assert.equal((await call('/api/ledger','PUT',{revision:0,state},cookie)).status,200);
  // Isolated in-memory fixture only. Never execute this against production.
  sqlite.exec('DROP TABLE household_ledgers');
- const health=await (await call('/api/health')).json();assert.equal(health.database,'ready');assert.equal(health.appVersion,'5.0.0');
+ const health=await (await call('/api/health')).json();assert.equal(health.database,'ready');assert.equal(health.appVersion,'6.0.0');
  const x=await (await call('/api/ledger','GET',undefined,cookie)).json();assert.equal(x.state.items[0].name,'ガーゼ');
  const changed=structuredClone(x.state);changed.items[0].have=7;
  assert.equal((await call('/api/ledger','PATCH',{revision:x.revision,delta:deltaLedger(x.state,changed)},cookie)).status,200);
@@ -167,4 +167,17 @@ test('migration from V4 preserves all 129 rows, notes, history and one-row write
  assert.throws(()=>write('stale',7,original),/planner_revision_conflict/);
  assert.equal(get().items[5].have,20);
  sqlite.close();
+});
+
+test('diagnostics are admin-only and malformed or oversized inputs are rejected',async()=>{
+ const {call,sqlite,env,adminInvite}=fixture();let r=await call('/api/auth/setup','POST',{email:'quality@example.com',password:'safe-password-123',invite:adminInvite});const cookie=authCookie(r);
+ assert.equal((await call('/api/diagnostics')).status,401);
+ assert.equal((await call('/api/ledger','PUT',{revision:0,state},cookie)).status,200);
+ let diag=await (await call('/api/diagnostics','GET',undefined,cookie)).json();assert.equal(diag.ledgers[0].valid,true);assert.equal(diag.ledgers[0].historyMatch,true);assert.equal(diag.writerPresent,true);
+ let inv=await (await call('/api/invite','POST',{email:'member@example.com'},cookie)).json();let member=authCookie(await call('/api/auth/register','POST',{email:'member@example.com',password:'safe-password-123',invite:inv.link.split('#invite=')[1]}));
+ assert.equal((await call('/api/diagnostics','GET',undefined,member)).status,403);
+ const url='https://item-planner.example.workers.dev';const raw=(body,path='/api/ledger')=>worker.fetch(new Request(url+path,{method:'PUT',headers:{Origin:url,Cookie:cookie,'Content-Type':'application/json'},body}),env);
+ assert.equal((await raw('{')).status,400);assert.equal((await raw('null')).status,400);assert.equal((await raw('[]')).status,400);assert.equal((await raw('x'.repeat(500001))).status,413);
+ assert.equal((await call('/api/ledger','GET',undefined,cookie)).status,200);
+ sqlite.close()
 });

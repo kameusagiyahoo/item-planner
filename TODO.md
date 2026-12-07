@@ -28,3 +28,6 @@
 
 - [x] V5 relational direct writes, login redesign, actual purchase cost, consumption forecast, deferred redraw in dialogs.
 - [ ] Verify production migration + backup and real iPhone, independent R2, deeper UI decomposition and external push. Forecast depends on sufficiently complete consumption records; lead-time planning not yet implemented.
+
+- [x] V6 diagnostics, structured merge UI, unsynced undo, input validation, assessment index and domain load tests.
+- [ ] Production integrity and R2 restore verification, real Safari/Google Drive OAuth, full security audit, old table retirement, browser virtualization, capacity beyond 500KB, external notifications.

@@ -41,6 +41,24 @@ try{
  assert.equal(await page.evaluate(()=>Object.keys(localStorage).some(k=>k.includes('-draft-'))),true);
  await ctx.setOffline(false);await page.waitForFunction(()=>document.querySelector('#cf-status')?.textContent==='共有保存済み');
  live=await (await call('/api/ledger','GET',null,cookie)).json();assert.equal(live.state.items[0].have,3);assert.equal(live.state.items[0].unitPrice,300);
+
+ // Verify unsynced Undo and a real stale revision conflict (server-side second editor).
+ await ctx.setOffline(true);
+ await click('mobile-review');await click('op-review-start','[data-field="have"]');await page.locator('#op-review-value').fill('9');await click('op-review-save');await click('close');
+ await page.locator('button[data-action="cf-undo"]').waitFor();await click('cf-undo');
+ assert.equal(await page.locator('#cf-status').textContent(),'共有保存済み');
+ await ctx.setOffline(false);
+ await ctx.setOffline(true);
+ await click('mobile-review');await click('op-review-start','[data-field="have"]');await page.locator('#op-review-value').fill('5');await click('op-review-save');await click('close');
+ let second=await (await call('/api/ledger','GET',null,cookie)).json();let other=structuredClone(second.state);other.items[0].have=7;other.items[0].memo='共有側の補足';
+ assert.equal((await call('/api/ledger','PUT',{revision:second.revision,state:other},cookie)).status,200);
+ await ctx.setOffline(false);
+ await page.locator('button[data-action="cf-resolve"]').waitFor();await click('cf-resolve');
+ await page.getByRole('heading',{name:'編集内容の競合'}).waitFor();
+ await page.locator('input[name="resolve-0"][value="local"]').check();await click('cf-resolve-apply');
+ await page.waitForFunction(()=>document.querySelector('#cf-status')?.textContent==='共有保存済み');
+ live=await (await call('/api/ledger','GET',null,cookie)).json();assert.equal(live.state.items[0].have,5);assert.equal(live.state.items[0].memo,'共有側の補足');
+ await click('nav-more');await click('tab','[data-tab="settings"]');await page.getByText('保存・履歴・管理',{exact:true}).click();await click('cf-diagnostics');await page.getByRole('heading',{name:'システム診断'}).waitFor();assert.ok((await page.locator('#dialog').innerText()).includes('一致'));await click('close');
  await page.evaluate(()=>navigator.serviceWorker.ready);await page.waitForFunction(()=>!!navigator.serviceWorker.controller);const cached=await page.evaluate(async()=>{const keys=await caches.keys();const all=[];for(const key of keys)for(const req of await (await caches.open(key)).keys())all.push(new URL(req.url).pathname);return all});assert.ok(cached.includes('/'));assert.ok(cached.every(x=>['/','/manifest.webmanifest','/icon.svg'].includes(x)));await ctx.setOffline(true);await page.reload();await page.locator('#app').getByText('オフラインです。再接続後にログインしてください。',{exact:true}).waitFor();assert.equal(await page.locator('.mobile-list').count(),0);assert.deepEqual(errors,[]);
- await ctx.close();console.log('Browser E2E passed: mobile review, cost, persistence, offline edit and reconnection');
+ await ctx.close();console.log('Browser E2E passed: mobile review, cost, persistence, offline edit, Undo, conflict resolution and diagnostics');
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));sqlite.close()}
