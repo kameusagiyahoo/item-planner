@@ -16,12 +16,13 @@
 ## 次期開発
 - [ ] スマホ実機に基づくUI改善、PWAインストール・オフライン起動の検討。
 - [ ] プッシュ通知、費用管理、購入・消費履歴の改善。
-- [ ] 正本のSQL正規化、より細かい競合解決、保守・セキュリティ検証。
+- [ ] より細かい競合解決、保守・セキュリティ検証。
 - [ ] Driveの本番OAuth・自動出力動作確認。
 - [ ] AI/MCPの直接接続・家計簿連携は保留。ユーザーの指示があるまで拡張しない。
 
 - [x] V4: relational read schema, optional budget/price forecast, compact navigation, public shell caching and automated cost/relational tests.
-- [ ] Fully normalized row-level authoritative write transactions; current snapshot write envelope remains for atomic history and rollback safety. Actual iPhone/PWA/E2E validation and independent R2 still require verification.
+- [x] V5: relational authoritative writes with atomic history.
+- [ ] Actual iPhone/PWA validation and independent R2 still require verification.
 
 - [x] Browser E2E test for mobile review, cost edit, persistence and offline reconnect (CI execution must pass before release).
 

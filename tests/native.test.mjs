@@ -145,3 +145,26 @@ test('V5 writes relational rows atomically and records actual purchase cost',asy
  assert.equal((await (await call('/api/ledger','GET',undefined,cookie)).json()).state.items[0].have,5);
  assert.equal((await call('/api/backups','POST',{},cookie)).status,200);
 });
+
+test('migration from V4 preserves all 129 rows, notes, history and one-row write',async()=>{
+ const sqlite=new DatabaseSync(':memory:');
+ for(const f of ['0001_native_accounts.sql','0002_admin_invitation.sql','0003_ledger_v2.sql','0004_daily_operations.sql','0005_relational_read.sql'])sqlite.exec(readFileSync('drizzle/'+f,'utf8'));
+ sqlite.prepare("INSERT INTO households(id,name,created_at) VALUES('h','家族',1)").run();
+ const items=Array.from({length:129},(_,i)=>({id:'i'+i,name:'品目'+i,category:'分類',have:i%3===0?null:i,memo:'備考'+i,notes:{have:'補足'},kind:i%2?'consumable':'reusable',unitPrice:i*100}));
+ const plans=items.map((i,j)=>({id:'p'+j,itemId:i.id,need:j+1,buy:'今',use:'今',notes:{need:'根拠'}}));
+ const original=clean({...state,items,plans,groups:[{id:'g',name:'準備',planIds:plans.map(p=>p.id),requires:[],note:'補足'}]});
+ sqlite.prepare("INSERT INTO planner_ledgers(household_id,ledger_id,revision,payload,updated_at,updated_by) VALUES('h','main',7,?,?,'actor')").run(JSON.stringify(original),original.updated);
+ sqlite.exec(readFileSync('drizzle/0006_relational_write.sql','utf8'));
+ const get=()=>JSON.parse(sqlite.prepare("SELECT payload FROM planner_current_state WHERE household_id='h' AND ledger_id='main'").get().payload);
+ assert.deepEqual(clean(get(),true),original);
+ sqlite.exec("CREATE TABLE row_changes(n INTEGER); CREATE TRIGGER count_rows AFTER UPDATE ON planner_item_rows BEGIN INSERT INTO row_changes VALUES(1); END;");
+ const changed=structuredClone(original);changed.items[5].have=20;changed.items[5].movement={id:'m',reason:'purchase',note:'購入',amount:300};
+ const write=(id,rev,s)=>sqlite.prepare("INSERT INTO planner_write_commands(command_id,household_id,ledger_id,expected_revision,payload,updated_at,updated_by) VALUES(?,'h','main',?,?,?,'actor')").run(id,rev,JSON.stringify(s),s.updated);
+ write('c',7,changed);
+ assert.deepEqual(clean(get(),true),changed);assert.equal(sqlite.prepare('SELECT count(*) n FROM row_changes').get().n,1);
+ assert.equal(sqlite.prepare("SELECT count(*) n FROM planner_versions WHERE household_id='h'").get().n,2);
+ assert.equal(sqlite.prepare('SELECT purchase_amount FROM planner_movements').get().purchase_amount,300);
+ assert.throws(()=>write('stale',7,original),/planner_revision_conflict/);
+ assert.equal(get().items[5].have,20);
+ sqlite.close();
+});

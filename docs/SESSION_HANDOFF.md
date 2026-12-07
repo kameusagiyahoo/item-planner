@@ -4,7 +4,7 @@
 
 ## 現行設計
 - app/template.html、ui.js、operations.js、session.js、drive.js を共有モデル・バリデーションと合わせて scripts/build.mjs が dist/ にまとめる。閲覧用HTMLの自己完結性を維持。
-- planner_ledgers が正本、planner_items / planner_plans はSQL投影、planner_versions は直近100版。通常編集は差分PATCH、復元・置換は厳格な版チェック付きPUT。変更が独立なら3-way merge、競合は停止。未同期下書きはユーザー・家族・台帳ごとのlocalStorageに保持。古いセッション下書きの救済読み込みはデータ保護のため維持。
+- V5の正規化SQL行が正本、planner_ledgers はリビジョン管理、planner_versions は直近100版。通常編集は差分PATCH、復元・置換は厳格な版チェック付きPUT。変更が独立なら3-way merge、競合は停止。未同期下書きはユーザー・家族・台帳ごとのlocalStorageに保持。古いセッション下書きの救済読み込みはデータ保護のため維持。
 - planner_movements は共有保存版ごとの所持数変更。個別の理由付き増減は先に共有保存を確認して即時保存。連続確認などでは同一保存中の変更が合算される。作成・削除は数量履歴に含まない。
 - 目的グループ、依存関係、複製・テンプレート・保管、日次バックアップ、アプリ内お知らせを実装。バックアップはD1内30日。任意のR2は未設定。通知はプッシュ未対応。
 - state.version=1 はJSON互換スキーマ番号でありアプリ版ではない。null数量、kind、periodRanges、groups、archived、movement を許容。日付はJST。数量や期間の自動推定はしない。
@@ -16,7 +16,7 @@
 旧ルートHTML、旧Cloudflareコード、旧ビルドモジュール、旧デプロイワークフローはmainから除去。GitHubの履歴は保持。管理画面側のPages停止、Private化、不要ブランチ削除、本番DB廃止は別途実施。現行版のデプロイ・iPhone実機確認は別途必要。
 
 ## V4
-0005 adds relational ledger metadata, ordered periods/items/plans/goals and goal membership/dependency relations. Current read API and backup queries use planner_current_state, which reconstructs JSON from relational columns in one statement. Writes remain atomic revision-checked snapshots with SQL triggers projecting rows; do not describe this as complete removal of snapshot authority. Existing snapshots/history remain. Fee metadata is optional; old PATCH upserts omitting unitPrice preserve the base value. Budget calculations allocate future shortages by purchase-period order, reusable maximum vs consumable cumulative. Public PWA shell cached network-first; no private API cache or offline authentication.
+0005 adds relational ledger metadata, ordered periods/items/plans/goals and goal membership/dependency relations. Current read API and backup queries use planner_current_state, which reconstructs JSON from relational columns in one statement. V4 historically wrote revision-checked snapshots; V5 supersedes that write path. Existing snapshots/history remain. Fee metadata is optional; old PATCH upserts omitting unitPrice preserve the base value. Budget calculations allocate future shortages by purchase-period order, reusable maximum vs consumable cumulative. Public PWA shell cached network-first; no private API cache or offline authentication.
 
 Browser E2E: npm run test:e2e, Playwright Chromium and isolated in-memory SQLite via local HTTP server using actual Worker code. CI installs Chromium. No production data accessed. iPhone Safari/PWA real-device verification remains separate.
 

@@ -121,9 +121,9 @@ export function consumptionForecast(s,movements,now=Date.now()){
  for(const m of movements){let t=Date.parse(m.createdAt);if(!Number.isFinite(t)||t<start||t>now)continue;let list=by.get(m.itemId)||[];list.push({...m,t});by.set(m.itemId,list)}
  return s.items.filter(i=>i.kind==='consumable').map(i=>{
   const rows=by.get(i.id)||[],uses=rows.filter(m=>m.reason==='use'&&m.beforeQty!=null&&m.afterQty!=null&&m.beforeQty>m.afterQty);
-  const days=rows.length?Math.max(1,(now-Math.min(...rows.map(m=>m.t)))/86400000):0;
+  const days=rows.length?Math.max(1,(now-rows.reduce((min,m)=>Math.min(min,m.t),now))/86400000):0;
   const used=uses.reduce((a,m)=>a+m.beforeQty-m.afterQty,0),valid=uses.length>=3&&days>=7&&i.have!==null&&used>0;
   const daily=valid?used/days:null,remainingDays=valid?Math.floor(i.have/daily):null;
-  return {itemId:i.id,name:i.name,have:i.have,daily,remainingDays,observedDays:Math.floor(days),events:uses.length,stockoutDate:remainingDays!==null?new Date(now+remainingDays*86400000).toISOString().slice(0,10):null}
+  return {itemId:i.id,name:i.name,have:i.have,daily,remainingDays,observedDays:Math.floor(days),events:uses.length,stockoutDate:remainingDays!==null?new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(now+remainingDays*86400000)):null}
  }).sort((a,b)=>(a.remainingDays??Infinity)-(b.remainingDays??Infinity))
 }
