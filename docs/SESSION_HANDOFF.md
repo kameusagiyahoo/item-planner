@@ -28,3 +28,6 @@ Admin-only diagnostics compares current relational view and latest history, chec
 
 ## V7
 0007 adds auth_passkeys and expiring one-use challenges. SimpleWebAuthn server 13.3.3 verifies registration/assertion (UV required, discoverable, ES256/RS256), configured origin/RP ID; native browser serialization. Password reauthentication for registration/removal; session-bound registration, atomic conditional session issuance, membership removal trigger, recovery revocation. No existing ledger data touched. Login uses two deliberate clicks to preserve Safari user activation; real iPhone Safari/PWA still unverified. CI adds Worker dry-run and Chromium virtual authenticator end-to-end.
+
+## V7.1 bridge
+0008 adds scoped token hashes and proposal queue. POST /bridge/v1 bearer, rejects Origin, strict operation/arguments, item-planner search_items/propose_set_quantity/get_request_status only. Admin session approval on /api/bridge/approve uses transactional batch + CAS, no external direct ledger write. Same request ID with different arguments rejected, applied replay returns same status. Revocation/recovery prevents pending approval. Production private transport not configured. No personal data in public source or workflow logs; synthetic integration tests only.

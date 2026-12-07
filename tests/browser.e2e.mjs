@@ -76,6 +76,16 @@ try{
  await click('nav-more');await click('tab','[data-tab="settings"]');await click('cf-passkeys');await page.locator('#dialog').getByText('テスト端末',{exact:true}).waitFor();await click('cf-passkey-remove');await page.locator('#passkey-password').fill('safe-password-123');await click('cf-passkey-remove-confirm');
  await page.locator('#dialog').getByText('パスキーはまだ登録されていません。',{exact:true}).waitFor();await click('close');assert.equal((await (await call('/api/auth/passkeys','GET',null,cookie)).json()).passkeys.length,0);
  await cdp.send('WebAuthn.removeVirtualAuthenticator',{authenticatorId});
+
+ // The admin inbox receives a synthetic request from a scoped external key.
+ const scoped=await (await call('/api/bridge/tokens','POST',{label:'E2E bridge'},cookie)).json();
+ const ext=(operation,args,id=crypto.randomUUID())=>worker.fetch(new Request(origin+'/bridge/v1',{method:'POST',headers:{Authorization:'Bearer '+scoped.token,'Content-Type':'application/json'},body:JSON.stringify({version:'app-bridge-v1',requestId:id,app:'item-planner',operation,arguments:args})}),env);
+ const search=(await (await ext('search_items',{query:'ガーゼ',period:'今'})).json()).result;
+ const reqId=crypto.randomUUID();assert.equal((await (await ext('propose_set_quantity',{revision:search.revision,itemId:'a',planId:'p',before:5,value:2},reqId)).json()).result.status,'pending');
+ await page.getByText('保存・履歴・管理',{exact:true}).click();await click('cf-bridge');await page.getByRole('heading',{name:'外部連携・変更依頼'}).waitFor();await click('cf-bridge-approve');
+ await page.locator('#dialog').getByText(/反映済み/).waitFor();await click('close');
+ assert.equal((await (await call('/api/ledger','GET',null,cookie)).json()).state.items[0].have,2);
+ assert.equal((await (await ext('get_request_status',{requestId:reqId})).json()).result.status,'applied');
  await page.evaluate(()=>navigator.serviceWorker.ready);await page.waitForFunction(()=>!!navigator.serviceWorker.controller);const cached=await page.evaluate(async()=>{const keys=await caches.keys();const all=[];for(const key of keys)for(const req of await (await caches.open(key)).keys())all.push(new URL(req.url).pathname);return all});assert.ok(cached.includes('/'));assert.ok(cached.every(x=>['/','/manifest.webmanifest','/icon.svg'].includes(x)));await ctx.setOffline(true);await page.reload();await page.locator('#app').getByText('オフラインです。再接続後にログインしてください。',{exact:true}).waitFor();assert.equal(await page.locator('.mobile-list').count(),0);assert.deepEqual(errors,[]);
- await ctx.close();console.log('Browser E2E passed: mobile review, cost, persistence, offline edit, Undo, conflict resolution, diagnostics and passkeys');
+ await ctx.close();console.log('Browser E2E passed: mobile review, cost, persistence, offline edit, Undo, conflict resolution, diagnostics, passkeys and external approval');
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));sqlite.close()}
