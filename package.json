@@ -1,6 +1,6 @@
 {
   "name": "item-planner",
-  "version": "6.0.0",
+  "version": "7.0.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -14,5 +14,8 @@
   "devDependencies": {
     "wrangler": "^4.0.0",
     "playwright": "1.56.1"
+  },
+  "dependencies": {
+    "@simplewebauthn/server": "13.3.3"
   }
 }

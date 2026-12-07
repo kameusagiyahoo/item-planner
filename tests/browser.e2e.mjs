@@ -5,7 +5,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {chromium} from 'playwright';
 import worker from '../worker/index.mjs';
 const sqlite=new DatabaseSync(':memory:');
-for(const f of ['0001_native_accounts.sql','0002_admin_invitation.sql','0003_ledger_v2.sql','0004_daily_operations.sql','0005_relational_read.sql','0006_relational_write.sql'])sqlite.exec(readFileSync('drizzle/'+f,'utf8'));
+for(const f of ['0001_native_accounts.sql','0002_admin_invitation.sql','0003_ledger_v2.sql','0004_daily_operations.sql','0005_relational_read.sql','0006_relational_write.sql','0007_passkeys.sql'])sqlite.exec(readFileSync('drizzle/'+f,'utf8'));
 const DB={prepare(sql){let args=[];return {bind(...v){args=v;return this},async first(){return sqlite.prepare(sql).get(...args)||null},async all(){return {results:sqlite.prepare(sql).all(...args)}},async run(){return {meta:{changes:Number(sqlite.prepare(sql).run(...args).changes)}}}}},async batch(stmts){sqlite.exec('BEGIN');try{let a=[];for(const s of stmts)a.push(await s.run());sqlite.exec('COMMIT');return a}catch(e){sqlite.exec('ROLLBACK');throw e}}};
 const files={'/':'index.html','/manifest.webmanifest':'manifest.webmanifest','/icon.svg':'icon.svg','/sw.js':'sw.js'};
 const types={'/':'text/html; charset=utf-8','/manifest.webmanifest':'application/manifest+json','/icon.svg':'image/svg+xml','/sw.js':'text/javascript'};

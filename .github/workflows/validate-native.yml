@@ -15,13 +15,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund --package-lock=false
       - name: Syntax and integration tests
         run: |
           node --check worker/index.mjs
           npm run validate
+          npx wrangler deploy --dry-run --outdir /tmp/item-planner-worker
       - name: Install browser test dependencies
         run: |
-          npm install --no-audit --no-fund --package-lock=false
           npx playwright install --with-deps chromium
       - name: Browser end-to-end tests
         run: npm run test:e2e

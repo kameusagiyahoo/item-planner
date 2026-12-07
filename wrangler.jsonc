@@ -3,6 +3,7 @@
   "main": "worker/index.mjs",
   "compatibility_date": "2026-12-01",
   "workers_dev": true,
+  "vars": { "PASSKEY_ORIGIN": "https://item-planner.nywhatisbudou.workers.dev" },
   "preview_urls": false,
   "assets": {
     "directory": "dist",
